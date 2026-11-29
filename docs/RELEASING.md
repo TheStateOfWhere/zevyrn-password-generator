@@ -74,10 +74,37 @@ combined process below. Review qualification before giving manual owner
 approval; after publication, review the separate anonymous consumer result.
 Never overwrite an existing source tag or image, including the same digest.
 
-The current activation and publication guards remain specific to v1.2.4, which
-is already published. These instructions do not authorize republishing it or
-publishing a future version. Future version guards require a separate reviewed
-change; dispatch inputs cannot bypass the source-level activation or approval.
+The expected stable release version comes from the exact reviewed source's
+package.json, not dispatch inputs, environment variables, artifacts or registry
+tags. It must be canonical major.minor.patch without leading zeros, prerelease
+or build metadata. The lockfile's two project versions, Docker version label,
+visible UI version, standalone local Compose image and public Compose default
+must agree. Missing, duplicate/ambiguous or inconsistent metadata fails closed.
+A future version update remains a reviewed source change, including compiler
+catalog package/lock hashes and its verifier hash anchor; compiler payload
+integrity requirements remain unchanged. No workflow activation edit is needed.
+
+Generic version coordination does not authorize publication. Create only the
+exact vVERSION tag at the approved source, after main CI and eligible retained
+quality evidence pass. The owner must independently authorize that exact tag in
+the existing protected environment; never use a wildcard or automatically add a
+tag. Required owner approval, existing self-review policy and disabled
+administrator bypass remain unchanged. Never reuse an existing tag or image.
+
+The resolver and qualifier independently check source metadata and emit matching
+version outputs for the job predicate. Outputs alone cannot authorize a registry
+write: after owner approval the protected job re-reads authenticated Git source
+metadata, verifies the exact tag resolves to that source, reauthenticates source,
+workflow, run, attempt, artifacts, receipt and security, then repeats freshness
+checks immediately before registry access. Destination image version is read
+from validated source; image labels, receipt and anonymous tag/digest pulls must
+match it. Publication preserves the qualified OCI digest and rejects collisions.
+
+The original quality evidence has a 24-hour validity limit and promotion DB
+freshness remains one hour. Approval does not reset either clock. Missing or
+expired evidence requires the existing explicit quality refresh/recovery path;
+release execution does not rebuild or repeat already-bound browser tests.
+
 PRs, main pushes and schedules do not invoke the release workflow.
 
 Public source and images, standard Docker/Compose installation and supported
@@ -88,7 +115,7 @@ localhost. Release validation does not authorize deployment.
 Manual dispatch defaults to `operation: verify` and requires an exact
 `quality_run_id`. Verification is accepted only on main and is structurally
 read-only: only `resolve` and `qualify` run. The `publish` job explicitly excludes
-verification dispatch, including with an inconsistent resolver publication output. Verification cannot
+verification dispatch, including with inconsistent resolver/qualifier version or publication outputs. Verification cannot
 request the protected environment or obtain `packages: write`; its record has
 `purpose: verification`, `promotionEligible: false`. Original quality records
 always remain unchanged and non-promotable.
@@ -348,3 +375,20 @@ and all eight Windows suites. Failure/cancellation retention is supported by
 regression tests and workflow conditions; the successful comparison runs were
 not deliberately failed or cancelled. Do not dispatch release qualification or
 publication merely to test automatic PR validation.
+
+### Generic version coordination acceptance
+
+Synthetic future-version fixtures and read-only combined verification establish
+engineering coverage, not protected publication of a future version. A later,
+separately authorized legitimate release must demonstrate exact source/tag and
+environment authorization, owner approval, post-approval gates, digest-preserving
+publication and actual anonymous Docker Engine pulls. Do not create a test
+release or republish v1.2.4 for this purpose.
+
+After a legitimate publication and consumer acceptance, separately review the
+complete tuple in .github/published-image.json (version, source, OCI index,
+platform manifest and config). Until that reviewed update, daily monitoring
+continues scanning the last accepted publication. Its version need not equal the
+current development version. Neither release outputs nor a registry latest tag
+automatically updates source or monitoring. Standard Docker/Compose installation
+and the private/internal-network or localhost deployment boundary are unchanged.

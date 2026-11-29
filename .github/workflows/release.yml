@@ -34,6 +34,7 @@ jobs:
       actions: read
     outputs:
       publish: ${{ steps.select.outputs.publish }}
+      version: ${{ steps.select.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +64,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      version: ${{ steps.seal.outputs.version }}
       artifact_id: ${{ steps.packet.outputs.artifact-id }}
       artifact_digest: sha256:${{ steps.packet.outputs.artifact-digest }}
       index_digest: ${{ steps.seal.outputs.index_digest }}
@@ -175,7 +177,7 @@ jobs:
     needs: [resolve, qualify]
     # Only the exact version tag and successful release-purpose qualification may enter.
     # Verification dispatch can never enter this protected environment.
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref == 'refs/tags/v1.2.4' && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}
+    if: ${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: zevyrn-ghcr-publication
@@ -213,7 +215,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends skopeo
           # Recheck immediately before registry access, including time spent installing tools.
           node scripts/release-integrity.mjs combined-revalidate qualified
-          image_version="$(node -p "require('./package.json').version")"
+          image_version="$(node scripts/release-integrity.mjs source-version)"
           umask 077
           auth="$RUNNER_TEMP/release-registry-auth.json"
           trap 'rm -f "$auth"' EXIT

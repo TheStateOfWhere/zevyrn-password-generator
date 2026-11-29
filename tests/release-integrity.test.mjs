@@ -1,3 +1,4 @@
+import {stableVersion,coordinatedVersion,versionMetadataFiles,reviewedVersion,validateSourceTag,version} from '../scripts/release-integrity.mjs';
 import {test} from 'node:test';
 import {resolveQualitySelection} from '../scripts/release-integrity.mjs';
 import {qualityRoute,monitoringSchedule,monitoringContext,publishedMetadata,publishedSourceTag,retrievePublishedMetadata,validateMonitoringEvidence} from '../scripts/release-integrity.mjs';
@@ -14,6 +15,9 @@ import {qualityIdentity,validateQualityArtifact,validateQualityRecord,validateQu
 import {hash,inspectDockerGraph,inspectDockerArchive,validateScanIdentity,validateRuntimeReportIdentity,validateSBOMIdentity,validateCompleteScanEvidence,runtimeScanArgs,sanitizedFailureStages,sanitizedScannerMetadata,sanitizedScanSummary,assetSnapshot,validateRuntimeAssets,verifyRetainedAssets,nginxAssetSHA256,inspectGraph,diagnosticCode,inspectionDiagnostic,sanitizedToolIdentity,qualificationIdentity,validatePacketPurpose,validateConfig,validateRun,validateEvidence,validateTags,validateReleaseRef,validateQuality,verifyLoaded,verifyContainer,repository,repositoryId,suites} from '../scripts/release-integrity.mjs';
 const source='a'.repeat(40),tree='b'.repeat(40),now=Date.UTC(2026,10,16,5),sha='sha256:'+'c'.repeat(64);
 const clone=structuredClone;
+// Match the builder's deliberate source omissions, not a failed validation or
+// one missing file in an otherwise intended source checkout.
+const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
 function monitorFixture(changeConfig=()=>{}) {
   const c=config();changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
   const manifest=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:mt,config:{mediaType:ct,digest:'sha256:'+hash(configBytes),size:configBytes.length},layers:[{mediaType:'application/vnd.oci.image.layer.v1.tar+gzip',digest:sha,size:10}]}));
@@ -918,4 +922,69 @@ test('quality CLI authenticates an actual retained OCI packet and rejects change
   writeFileSync(join(packet,'identity.json'),JSON.stringify({...identity,indexDigest:sha256Other()}));assert.equal(cli('quality-verify').status,1);writeFileSync(join(packet,'identity.json'),identityBytes);
   renameSync(join(packet,'runtime-sbom.cdx.json'),join(packet,'missing-sbom.json'));assert.equal(cli('quality-verify').status,1);renameSync(join(packet,'missing-sbom.json'),join(packet,'runtime-sbom.cdx.json'));
   writeFileSync(join(f.runtime,'index.html'),'modified application asset');assert.equal(cli('quality-verify').status,1);
+});
+
+function versionFixture(expected=version){
+  return {'package.json':JSON.stringify({name:'zevyrn',version:expected}),'package-lock.json':JSON.stringify({name:'zevyrn',version:expected,packages:{'':{name:'zevyrn',version:expected}}}),Dockerfile:'LABEL org.opencontainers.image.version="'+expected+'"','public/index.html':'<span class="version">v'+expected+'</span>','compose.zevyrn.yaml':'services:\n  zevyrn:\n    image: zevyrn:'+expected+'-local\n','compose.ghcr.yaml':'services:\n  zevyrn:\n    image: "'+ '\x24{ZEVYRN_IMAGE:-ghcr.io/thestateofwhere/zevyrn:'+expected+'}"\n'};
+}
+test('stable source version is exact, canonical and coordinated for current and synthetic future versions',()=>{
+  for(const value of [version,'1.2.5','2.0.0','12.34.567','0.0.0']){assert.equal(stableVersion(value),value);const files=versionFixture(value);assert.equal(coordinatedVersion(file=>files[file]),value);}
+  for(const value of [undefined,null,1,{},'', 'v1.2.4','01.2.4','1.02.4','1.2.04','1.2','1.2.4.0','1.2.4-rc1','1.2.4+build',' 1.2.4','1.2.4\n','1.2.4/latest','1.2.9007199254740992'])assert.throws(()=>stableVersion(value),/Unsupported stable source version/);
+});
+test('missing, duplicate, escaped and inconsistent metadata fails at actual coordination boundary',()=>{
+  for(const name of versionMetadataFiles){const files=versionFixture();delete files[name];assert.throws(()=>coordinatedVersion(file=>files[file]),name);}
+  for(const name of versionMetadataFiles){const files=versionFixture();files[name]=files[name].replaceAll(version,'9.8.7');assert.throws(()=>coordinatedVersion(file=>files[file]),name);}
+  for(const bad of ['{"name":"zevyrn","version":"1.2.4","version":"1.2.4"}','{"name":"zevyrn","version":"1.2.4","version":"9.8.7"}','{"name":"zevyrn","ver\\u0073ion":"1.2.4"}']){const files=versionFixture();files['package.json']=bad;assert.throws(()=>coordinatedVersion(file=>files[file]),/Ambiguous|mismatch/);}
+  for(const name of ['Dockerfile','public/index.html','compose.zevyrn.yaml','compose.ghcr.yaml']){const files=versionFixture();files[name]+='\n'+files[name];assert.throws(()=>coordinatedVersion(file=>files[file]),/metadata mismatch/);}
+});
+test('generic release source tags and entries never trust inputs, overrides or mutable references',()=>{
+  for(const expected of [version,'2.3.4']){
+    const tag='refs/tags/v'+expected,env={...releaseEntryFixture(),GITHUB_EVENT_NAME:'push',GITHUB_REF:tag,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/release.yml@'+tag,LIVE_PUBLICATION_ENABLED:'true'};
+    assert.equal(combinedEntry(env,source,tree,true,expected).publish,true);
+    validateSourceTag(source+'\t'+tag,source,expected);validateSourceTag(tree+'\t'+tag+'\n'+source+'\t'+tag+'^{}',source,expected);
+    for(const text of [source+'\trefs/tags/latest',source+'\trefs/tags/v0.0.1',tree+'\t'+tag,source+'\t'+tag+' extra',source+'\t'+tag+'\n'+source+'\t'+tag])assert.throws(()=>validateSourceTag(text,source,expected));
+    for(const ref of ['refs/tags/latest','refs/tags/v'+expected+'-rc1','refs/tags/v01.2.4','refs/heads/main','refs/tags/v9.9.9'])assert.throws(()=>combinedEntry({...env,GITHUB_REF:ref,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/release.yml@'+ref,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},source,tree,true,expected));
+    for(const event of ['pull_request','pull_request_target','schedule'])assert.throws(()=>combinedEntry({...env,GITHUB_EVENT_NAME:event},source,tree,true,expected));
+    assert.throws(()=>combinedEntry({...env,GITHUB_EVENT_NAME:'workflow_dispatch',RELEASE_OPERATION:'verify'},source,tree,true,expected));
+    assert.throws(()=>combinedEntry(env,tree,tree,true,expected));assert.throws(()=>combinedEntry(env,source,tree,false,expected));
+  }
+});
+test('source version reader ignores cwd and environment and rechecks exact Git source',sourceCheckoutOnly,()=>{
+  const root=new URL('..',import.meta.url),actual=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});assert.equal(actual.status,0,actual.stderr);const revision=actual.stdout.trim();
+  assert.equal(reviewedVersion(revision),version);assert.throws(()=>reviewedVersion(source),/Wrong checked-out/);
+  const result=spawnSync(process.execPath,[new URL('../scripts/release-integrity.mjs',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),'source-version'],{cwd:tmpdir(),env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),version);
+});
+
+test('source version CLI authenticates its own repository from four caller directories and fails closed on unavailable identity',sourceCheckoutOnly,t=>{
+  const root=new URL('..',import.meta.url),script=new URL('../scripts/release-integrity.mjs',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1');
+  const temporary=mkdtempSync(join(tmpdir(),'zevyrn-version-cwd-')),unrelated=join(temporary,'unrelated'),foreign=join(temporary,'foreign.git');mkdirSync(unrelated);
+  const git=(args,cwd=root)=>{const result=spawnSync('git',args,{cwd,encoding:'utf8'});assert.equal(result.status,0,result.stderr);return result.stdout.trim();};
+  const intended=git(['rev-parse','HEAD']),other=git(['rev-parse','HEAD^']);assert.notEqual(other,intended);
+  // Reuse existing objects without creating a commit or changing the source.
+  git(['clone','--bare','--shared',root.pathname.replace(/^\/([A-Za-z]:)/,'$1'),foreign]);git(['--git-dir='+foreign,'update-ref','HEAD',other]);
+  assert.equal(git(['rev-parse','HEAD'],foreign),other);
+  for(const [label,cwd] of [['repository root',root],['nested directory',new URL('../scripts/',import.meta.url)],['non-Git directory',unrelated],['different Git repository',foreign]]){
+    const result=spawnSync(process.execPath,[script,'source-version'],{cwd,env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});
+    assert.equal(result.status,0,label+': '+result.stderr);assert.equal(result.stdout.trim(),version,label);t.diagnostic(label+': intended source version '+version);
+  }
+  assert.throws(()=>reviewedVersion('invalid'),/Invalid commit/);assert.throws(()=>reviewedVersion('0'.repeat(40)),/Wrong checked-out version source/);
+  const unavailable=spawnSync(process.execPath,[script,'source-version'],{cwd:unrelated,env:{...process.env,GIT_DIR:join(temporary,'missing.git')},encoding:'utf8'});
+  assert.notEqual(unavailable.status,0);assert.equal(unavailable.stdout,'');t.diagnostic('Unavailable Git identity: rejected without metadata fallback');
+});
+test('future release receipt, image, destination and freshness use independent expected source version',()=>{
+  const expected='2.3.4',base=evidenceFixture(),identity={...base.identity,version:expected},selection=mainReleaseFixture().check(),files={'runtime/quality.json':'a'.repeat(64)},scanner=base.evidence.scanner;
+  const tag='refs/tags/v'+expected,env={...releaseEntryFixture(),GITHUB_EVENT_NAME:'push',GITHUB_REF:tag,GITHUB_WORKFLOW_REF:repository+'/.github/workflows/release.yml@'+tag,LIVE_PUBLICATION_ENABLED:'true'},entry={...combinedEntry(env,source,tree,true,expected),startedAt:new Date(now-100000).toISOString()};
+  const receipt={schemaVersion:1,version:expected,purpose:'release',promotionEligible:true,entry,upstream:selection,qualifiedAt:now,archiveSHA256:identity.archiveSHA256,indexDigest:identity.indexDigest,files};
+  const check=(r=receipt,i=identity,clock=now)=>validateReleaseReceipt(r,entry,selection,i,files,scanner,clock,true,expected);check();
+  for(const change of [r=>r.version=version,r=>r.promotionEligible=false,r=>r.purpose='verification',r=>r.purpose='published-monitoring',r=>r.indexDigest=sha256Other(),r=>r.entry.sourceCommit=tree]){const r=clone(receipt);change(r);assert.throws(()=>check(r));}
+  assert.throws(()=>check(receipt,{...identity,version}));assert.throws(()=>check(receipt,identity,now+3600001),/freshness/);assert.throws(()=>check(receipt,identity,now+86400001),/expired/);
+  validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:[version]},expected);assert.throws(()=>validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:[expected]},expected),/already exists/);
+  const c=config();c.config.Labels['org.opencontainers.image.version']=expected;validateConfig(c,source,expected);assert.throws(()=>validateConfig(c,source,version));
+  // Retired entry point remains a fixed historical contract, not future authority.
+  validateReleaseRef(source+'\trefs/tags/v1.2.4',source);assert.throws(()=>validateReleaseRef(source+'\t'+tag,source));
+});
+
+test('published monitoring target remains independent of a future development version',sourceCheckoutOnly,()=>{
+  const published=JSON.parse(readFileSync(new URL('../.github/published-image.json',import.meta.url),'utf8'));
+  assert.equal(published.version,'1.2.4');assert.notEqual(published.version,'2.3.4');
 });

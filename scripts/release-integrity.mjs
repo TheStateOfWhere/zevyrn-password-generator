@@ -1,4 +1,4 @@
-// Small, version-specific validators. Artifact transport and orchestration use GitHub Actions.
+// Source-bound release validators. Artifact transport and orchestration use GitHub Actions.
 import assert from 'node:assert/strict';
 import {readFile,writeFile,readdir,lstat,mkdir,open} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -7,12 +7,45 @@ import {resolve,relative,sep} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 import {validateBuilderAcceptance,approvedTrivy,publishedImage,parsePublishedImage,sanitizedPublishedScan,validatePublishedScan,securitySummary} from './ci-security.mjs';
 const builderExceptions=JSON.parse(readFileSync(new URL('./ci-builder-exceptions.json',import.meta.url)));
 export const repository='TheStateOfWhere/zevyrn-password-generator';
 export const repositoryId=1421770645;
-export const version='1.2.4';
+// Retired maintenance evidence retains its original fixed contract.
+const historicalVersion='1.2.4';
+export function stableVersion(value){
+  assert(typeof value==='string'&&value===value.trim()&&/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(value),'Unsupported stable source version');
+  assert(value.length<=126&&value.split('.').every(v=>Number.isSafeInteger(Number(v))),'Unsupported stable source version');
+  return value;
+}
+export const version=stableVersion(JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version);
+export const versionMetadataFiles=['package.json','package-lock.json','Dockerfile','public/index.html','compose.zevyrn.yaml','compose.ghcr.yaml'];
+function versionJSON(text){
+  const value=JSON.parse(text),compact=text.replace(/("(?:\\.|[^"\\])*")|\s+/g,(match,string)=>string??'');
+  assert(compact===JSON.stringify(value),'Ambiguous source metadata');return value;
+}
+export function coordinatedVersion(read){
+  const pkg=versionJSON(read('package.json')),lock=versionJSON(read('package-lock.json')),expected=stableVersion(pkg.version);
+  assert(pkg.name==='zevyrn'&&lock.name===pkg.name&&lock.packages?.['']?.name===pkg.name,'Source package identity mismatch');
+  assert(lock.version===expected&&lock.packages[''].version===expected,'Source lock version mismatch');
+  for(const [file,pattern,wanted] of [
+    ['Dockerfile',/org\.opencontainers\.image\.version="([^"]*)"/g,expected],
+    ['public/index.html',/class="version">([^<]*)</g,'v'+expected],
+    ['compose.zevyrn.yaml',/^\s+image: (\S+)\s*$/gm,`zevyrn:${expected}-local`],
+    ['compose.ghcr.yaml',/^\s+image: "\$\{ZEVYRN_IMAGE:-([^}]+)\}"\s*$/gm,`ghcr.io/thestateofwhere/zevyrn:${expected}`]
+  ]){const matches=[...read(file).matchAll(pattern)];assert(matches.length===1&&matches[0][1]===wanted,'Source version metadata mismatch: '+file);}
+  return expected;
+}
+// Read Git objects from the checked-out source, never artifact claims, cwd files
+// or environment version overrides. Called again after protected approval.
+function sourceGit(...args){return run('git',['-C',fileURLToPath(new URL('..',import.meta.url)),...args]);}
+export function reviewedVersion(source){
+  commit(source);
+  assert(sourceGit('rev-parse','HEAD').toString().trim()===source,'Wrong checked-out version source');
+  const expected=coordinatedVersion(file=>sourceGit('show',`${source}:${file}`).toString());
+  assert(expected===version,'Loaded source version differs from authenticated source');return expected;
+}
 export const suites=['selection','keysmith','profiles','themes','contrast-regression','ui-corrections','focus-copy','regeneration'];
 const sourceURL='https://github.com/'+repository;
 const manifestType='application/vnd.oci.image.manifest.v1+json';
@@ -99,7 +132,7 @@ export function validateConfig(c,sourceCommit,expectedVersion=version) {
   assert(p.Labels['org.opencontainers.image.version']===expectedVersion&&p.Labels['org.opencontainers.image.revision']===sourceCommit&&p.Labels['org.opencontainers.image.source']===sourceURL);
   assert(c.rootfs.type==='layers'&&c.rootfs.diff_ids.length>0);c.rootfs.diff_ids.forEach(sha);
 }
-export function inspectGraph(read,names,sourceCommit) {
+export function inspectGraph(read,names,sourceCommit,expectedVersion=version) {
   return stage('OCI_LAYOUT_INVALID',()=>{
   const seen=new Set(),used=new Set();
   for(const name of names){assert(!seen.has(name),'Duplicate archive member');seen.add(name);assert(/^(?:index\.json|oci-layout|blobs\/?|blobs\/sha256\/?|blobs\/sha256\/[0-9a-f]{64})$/.test(name),'Unexpected archive member');}
@@ -114,7 +147,7 @@ export function inspectGraph(read,names,sourceCommit) {
     const d=runtime[0];assert(d.mediaType===manifestType);assert(!d.platform.variant);return d;
   });
   const runtimeManifest=json(blob(descriptor));assert(runtimeManifest.schemaVersion===2&&runtimeManifest.mediaType===manifestType&&runtimeManifest.config.mediaType===configType);
-  const config=stage('OCI_RUNTIME_CONFIG_INVALID',()=>{const c=json(blob(runtimeManifest.config));validateConfig(c,sourceCommit);return c;});
+  const config=stage('OCI_RUNTIME_CONFIG_INVALID',()=>{const c=json(blob(runtimeManifest.config));validateConfig(c,sourceCommit,expectedVersion);return c;});
   assert(runtimeManifest.layers.length>0);
   for(const layer of runtimeManifest.layers){assert(layer.mediaType==='application/vnd.oci.image.layer.v1.tar+gzip');blob(layer);}
   const attestations=index.manifests.filter(d=>d!==descriptor);stage('OCI_ATTESTATION_DESCRIPTOR_INVALID',()=>assert(attestations.length<=1,'Unexpected extra manifests'));
@@ -148,13 +181,13 @@ export function inspectGraph(read,names,sourceCommit) {
     });
   }
   same([...seen].filter(n=>/^blobs\/sha256\/[0-9a-f]{64}$/.test(n)).sort(),[...used].sort());
-  return {version,indexDigest:'sha256:'+hash(bytes),platformDigest:descriptor.digest,configDigest:runtimeManifest.config.digest,diffIDs:config.rootfs.diff_ids,config};
+  return {version:expectedVersion,indexDigest:'sha256:'+hash(bytes),platformDigest:descriptor.digest,configDigest:runtimeManifest.config.digest,diffIDs:config.rootfs.diff_ids,config};
   });
 }
 const run=(program,args,input)=>{const r=spawnSync(program,args,{input,maxBuffer:512*1024*1024});if(r.error)throw r.error;assert(r.status===0,program+' failed');return r.stdout;};
-export async function inspectArchive(path,sourceCommit) {
+export async function inspectArchive(path,sourceCommit,expectedVersion=version) {
   const names=stage('OCI_ARCHIVE_READ_INVALID',()=>run('tar',['-tf',path]).toString().trim().split(/\r?\n/));
-  const result=inspectGraph(name=>stage('OCI_ARCHIVE_READ_INVALID',()=>run('tar',['-xOf',path,name])),names,sourceCommit);
+  const result=inspectGraph(name=>stage('OCI_ARCHIVE_READ_INVALID',()=>run('tar',['-xOf',path,name])),names,sourceCommit,expectedVersion);
   return {...result,sourceCommit,archiveSHA256:hash(await readFile(path))};
 }
 export async function snapshot(directory) {
@@ -271,7 +304,7 @@ export function validateRun(runInfo,jobs,artifacts,sourceCommit,now=Date.now()) 
   return {runId:runInfo.id,runAttempt:runInfo.run_attempt,startedAt:Date.parse(runInfo.run_started_at),artifactCreatedAt:Date.parse(a.created_at),artifactId:a.id,artifactName:a.name,artifactDigest:a.digest,sourceCommit,jobs:jobs.jobs.map(j=>({id:j.id,name:j.name,conclusion:j.conclusion}))};
 }
 export function validateEvidence(identity,evidence,context) {
-  assert(identity.version===version&&hex.test(identity.archiveSHA256));commit(identity.sourceCommit);commit(identity.sourceTree);
+  assert(identity.version===historicalVersion&&hex.test(identity.archiveSHA256));commit(identity.sourceCommit);commit(identity.sourceTree);
   assert(Number.isFinite(context.startedAt)&&context.startedAt>0,'Missing qualification start time');
   assert(identity.sourceCommit===context.sourceCommit&&identity.sourceTree===context.sourceTree);
   const {browser,health,runtime,builder,builderIdentity,scanner,sbom,npm,scanIdentity}=evidence;
@@ -294,19 +327,23 @@ export function validateEvidence(identity,evidence,context) {
   assert(Date.parse(scanner.VulnerabilityDB.DownloadedAt)>=context.startedAt&&Date.parse(scanner.VulnerabilityDB.UpdatedAt)<=Date.parse(scanner.VulnerabilityDB.DownloadedAt)+300000);
   assert(sbom.bomFormat==='CycloneDX'&&sbom.components?.length>0);
 }
-export function validateTags(response) {
+export function validateTags(response,expectedVersion=historicalVersion) {
+  stableVersion(expectedVersion);
   assert(response&&typeof response==='object'&&!Array.isArray(response));
   same(Object.keys(response).sort(),['Repository','Tags']);
   assert(response.Repository==='ghcr.io/thestateofwhere/zevyrn'&&Array.isArray(response.Tags));
   assert(response.Tags.every(t=>typeof t==='string'&&/^[\w][\w.-]{0,127}$/.test(t)));
   assert(new Set(response.Tags).size===response.Tags.length,'Duplicate registry tags');
-  assert(!response.Tags.includes(version),'Destination tag already exists');
+  assert(!response.Tags.includes(expectedVersion),'Destination tag already exists');
 }
-export function validateReleaseRef(text,expected) {
-  commit(expected);const refs=text.trim().split(/\r?\n/).map(line=>line.split(/\s+/));
-  assert(refs.length>=1&&refs.length<=2);assert(refs.every(([sha,ref])=>/^[0-9a-f]{40}$/.test(sha)&&['refs/tags/v1.2.4','refs/tags/v1.2.4^{}'].includes(ref)));
-  assert(refs.filter(([,ref])=>ref==='refs/tags/v1.2.4').length===1);
-  const peeled=refs.filter(([,ref])=>ref==='refs/tags/v1.2.4^{}');assert(peeled.length<=1);assert((peeled[0]??refs[0])[0]===expected,'Release tag moved');
+export function validateReleaseRef(text,expected) { return validateSourceTag(text,expected,historicalVersion); }
+export function validateSourceTag(text,expected,expectedVersion=version) {
+  commit(expected);stableVersion(expectedVersion);const tag=`refs/tags/v${expectedVersion}`;
+  const refs=text.trim().split(/\r?\n/).map(line=>line.split(/\s+/));
+  assert(refs.length>=1&&refs.length<=2&&refs.every(r=>r.length===2));
+  assert(refs.every(([sha,ref])=>/^[0-9a-f]{40}$/.test(sha)&&[tag,tag+'^{}'].includes(ref)));
+  assert(refs.filter(([,ref])=>ref===tag).length===1);
+  const peeled=refs.filter(([,ref])=>ref===tag+'^{}');assert(peeled.length<=1);assert((peeled[0]??refs[0])[0]===expected,'Release tag moved');
 }
 export function validateQuality(info,jobs,source,qualification={purpose:'release',pullRequest:null,qualityEvent:'push',qualityBranch:'main'}) {
   assert(info.repository?.id===repositoryId&&info.head_repository?.id===repositoryId&&info.path==='.github/workflows/quality-security.yml');
@@ -539,7 +576,7 @@ export function validatePacketPurpose(seal,expected) {
   else assert(Number.isSafeInteger(expected.pullRequest)&&expected.pullRequest>0&&seal.context.qualityEvent==='pull_request');
 }
 export async function verifyPacket(directory,expected) {
-  const seal=await readJSON(resolve(directory,'qualification.json'));assert(seal.schemaVersion===1&&seal.version===version&&seal.repositoryId===repositoryId);
+  const seal=await readJSON(resolve(directory,'qualification.json'));assert(seal.schemaVersion===1&&seal.version===historicalVersion&&seal.repositoryId===repositoryId);
   validatePacketPurpose(seal,expected);
   same(seal.jobResults,{runtime:'success',browser:'success'});
   for(const key of ['sourceCommit','sourceTree','runId','runAttempt'])same(seal.context[key],expected[key]);
@@ -549,7 +586,7 @@ export async function verifyPacket(directory,expected) {
   const actual=await snapshot(directory);delete actual['qualification.json'];same(actual,seal.files);
   for(const path of requiredFiles)assert(Object.hasOwn(actual,path),'Missing evidence: '+path);
   const identity=await readJSON(resolve(directory,'identity.json'));
-  same(await inspectArchive(resolve(directory,'archive.oci.tar'),expected.sourceCommit),Object.fromEntries(Object.entries(identity).filter(([k])=>!['sourceTree','assetsSHA256'].includes(k))));
+  same(await inspectArchive(resolve(directory,'archive.oci.tar'),expected.sourceCommit,historicalVersion),Object.fromEntries(Object.entries(identity).filter(([k])=>!['sourceTree','assetsSHA256'].includes(k))));
   await verifyRetainedAssets(directory,identity);
   const evidence={};for(const [name,file] of Object.entries({browser:'browser-results.json',health:'health.json',runtime:'runtime-scan.json',scanIdentity:'runtime-scan-identity.json',builder:'builder-scan.json',builderIdentity:'builder-identity.json',scanner:'scanner-version.json',sbom:'runtime-sbom.cdx.json',npm:'npm-audit.json'}))evidence[name]=await readJSON(resolve(directory,file));
   validateEvidence(identity,evidence,seal.context);same(seal.archiveSHA256,identity.archiveSHA256);same(seal.indexDigest,identity.indexDigest);
@@ -569,14 +606,15 @@ export function releaseFreshness(startedAt,scanner,now=Date.now(),promotion=fals
   assert(download>=start&&download<=now+300000&&Date.parse(db.UpdatedAt)<=download+300000&&(!databaseCurrent||Date.parse(db.NextUpdate)>now),'Scanner database is stale or invalid');
   if(promotion)assert(now>=download&&now-download<=3600000,'Approval exceeded promotion database freshness: new qualification and approval required');
 }
-export function combinedEntry(env,checkedOut,sourceTree,isMainAncestor){
+export function combinedEntry(env,checkedOut,sourceTree,isMainAncestor,expectedVersion=version){
+  stableVersion(expectedVersion);
   assert(env.GITHUB_REPOSITORY===repository);commit(checkedOut);commit(sourceTree);
   assert(checkedOut===env.GITHUB_SHA&&env.GITHUB_WORKFLOW_SHA===checkedOut&&isMainAncestor,'Release code/source must be reviewed main history');
   assert(env.GITHUB_WORKFLOW_REF===`${repository}/${releaseWorkflow}@${env.GITHUB_REF}`,'Wrong release workflow revision');
   const manual=env.GITHUB_EVENT_NAME==='workflow_dispatch';
   const operation=manual?(env.RELEASE_OPERATION??'verify'):'release';assert(['verify','release'].includes(operation));
   const publish=operation==='release';
-  assert(publish?(manual||env.GITHUB_EVENT_NAME==='push')&&env.GITHUB_REF===`refs/tags/v${version}`:manual&&env.GITHUB_REF==='refs/heads/main','Unsupported release entry point');
+  assert(publish?(manual||env.GITHUB_EVENT_NAME==='push')&&env.GITHUB_REF===`refs/tags/v${expectedVersion}`:manual&&env.GITHUB_REF==='refs/heads/main','Unsupported release entry point');
   if(publish)assert(env.LIVE_PUBLICATION_ENABLED==='true','Live tag publication is disabled pending separate authorization');
   const runId=Number(env.GITHUB_RUN_ID),runAttempt=Number(env.GITHUB_RUN_ATTEMPT);positive(runId);positive(runAttempt);
   return {repositoryId,workflow:releaseWorkflow,workflowRevision:checkedOut,sourceCommit:checkedOut,sourceTree,runId,runAttempt,publish,event:env.GITHUB_EVENT_NAME,operation,ref:env.GITHUB_REF};
@@ -650,11 +688,12 @@ export function validateBuilderBinding(identity,reference,selection,summary){
   assert(summary.imageID===identity.configDigest,'Builder scan is not bound to retained image');
   sha(identity.indexDigest);sha(identity.configDigest);assert(hex.test(identity.archiveSHA256));
 }
-export function validateCombinedPhase(info,jobs,entry){
+export function validateCombinedPhase(info,jobs,entry,expectedVersion=version){
+  stableVersion(expectedVersion);
   assert(info.repository?.id===repositoryId&&info.head_repository?.id===repositoryId&&info.path===releaseWorkflow&&info.head_sha===entry.sourceCommit);
   assert(info.id===entry.runId&&info.run_attempt===entry.runAttempt);
   assert(info.workflow_id===entry.workflowId);positive(entry.workflowId);
-  assert(info.event===entry.event&&info.head_branch===(entry.publish?`v${version}`:'main'));
+  assert(info.event===entry.event&&info.head_branch===(entry.publish?`v${expectedVersion}`:'main'));
   assert(['in_progress','waiting','pending','queued','completed'].includes(info.status)&&[null,'success'].includes(info.conclusion));
   assert(jobs.total_count===jobs.jobs.length&&jobs.jobs.length<=4);
   assert(jobs.jobs.every(j=>['resolve','qualify','publish','consumer'].includes(j.name)&&j.run_id===entry.runId&&j.run_attempt===entry.runAttempt));
@@ -664,8 +703,9 @@ export function validateCombinedPhase(info,jobs,entry){
     assert(matches[0].run_id===entry.runId&&matches[0].run_attempt===entry.runAttempt&&matches[0].status==='completed'&&matches[0].conclusion==='success','Read-only release jobs did not succeed in this attempt');
   }
 }
-export function validateReleaseReceipt(receipt,entry,selection,identity,files,scanner,now=Date.now(),promotion=false){
-  assert(receipt.schemaVersion===1&&receipt.version===version&&receipt.purpose===(entry.publish?'release':'verification')&&receipt.promotionEligible===entry.publish);
+export function validateReleaseReceipt(receipt,entry,selection,identity,files,scanner,now=Date.now(),promotion=false,expectedVersion=version){
+  stableVersion(expectedVersion);assert(identity.version===expectedVersion,'Qualified image version mismatch');
+  assert(receipt.schemaVersion===1&&receipt.version===expectedVersion&&receipt.purpose===(entry.publish?'release':'verification')&&receipt.promotionEligible===entry.publish);
   same(receipt.entry,entry);same(receipt.upstream,selection);same(receipt.files,files);
   assert(receipt.archiveSHA256===identity.archiveSHA256&&receipt.indexDigest===identity.indexDigest);
   assert(receipt.qualifiedAt>=Date.parse(selection.startedAt)&&receipt.qualifiedAt<=now);
@@ -673,7 +713,7 @@ export function validateReleaseReceipt(receipt,entry,selection,identity,files,sc
   assert(Number.isFinite(Date.parse(entry.startedAt))&&Date.parse(scanner.VulnerabilityDB.DownloadedAt)>=Date.parse(entry.startedAt),'Release database predates this release attempt');
   releaseFreshness(selection.startedAt,scanner,now,promotion);
 }
-export function validateVersionCollision(tags){validateTags(tags);}
+export function validateVersionCollision(tags,expectedVersion=version){validateTags(tags,expectedVersion);}
 const apiJSON=path=>json(run('gh',['api',`repos/${repository}${path?'/'+path:''}`]));
 const currentRun=id=>apiJSON(`actions/runs/${id}`);
 const currentJobs=info=>apiJSON(`actions/runs/${info.id}/attempts/${info.run_attempt}/jobs?per_page=100`);
@@ -734,7 +774,7 @@ async function combinedResolve(output){
   const env=process.env,source=run('git',['rev-parse','HEAD']).toString().trim(),tree=run('git',['rev-parse','HEAD^{tree}']).toString().trim();
   const ancestor=spawnSync('git',['merge-base','--is-ancestor',source,'origin/main']).status===0;
   const entry=combinedEntry(env,source,tree,ancestor);
-  assert((await readJSON('package.json')).version===version,'Source metadata does not match release guard');
+  reviewedVersion(source);
   assert(apiJSON('').id===repositoryId);
   const workflow=apiJSON('actions/workflows/release.yml');assert(workflow.path===releaseWorkflow&&workflow.state==='active');
   entry.workflowId=workflow.id;positive(entry.workflowId);
@@ -743,9 +783,9 @@ async function combinedResolve(output){
   entry.startedAt=releaseRun.run_started_at;assert(Number.isFinite(Date.parse(entry.startedAt)));
   const requested=env.QUALITY_RUN_ID?Number(env.QUALITY_RUN_ID):undefined;
   const selection=await resolveQualitySelection(entry,requested);
-  if(entry.publish)validateReleaseRef(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
+  if(entry.publish)validateSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
   await writeJSON(output,{entry,selection});
-  if(env.GITHUB_OUTPUT)await writeFile(env.GITHUB_OUTPUT,`publish=${entry.publish}\n`,{flag:'a'});
+  if(env.GITHUB_OUTPUT)await writeFile(env.GITHUB_OUTPUT,`publish=${entry.publish}\nversion=${version}\n`,{flag:'a'});
 }
 async function combinedFetch(input,root){
   const {entry,selection}=await readJSON(input);same(await selectUpstream(selection.runId,entry,selection.sourceCIRun),selection);
@@ -753,6 +793,7 @@ async function combinedFetch(input,root){
   await authenticatePackets(root,selection);await writeJSON(resolve(root,'selection.json'),{entry,selection});
 }
 async function combinedSeal(root){
+  reviewedVersion(run('git',['rev-parse','HEAD']).toString().trim());
   const {entry,selection}=await readJSON(resolve(root,'selection.json')),identity=await authenticatePackets(root,selection);
   const scanner=await readJSON(resolve(root,'scanner-version.json'));releaseFreshness(selection.startedAt,scanner);
   same(await selectUpstream(selection.runId,entry,selection.sourceCIRun),selection);
@@ -779,7 +820,8 @@ async function combinedRevalidate(root){
   const releaseRun=currentRun(entry.runId);
   same(entry,{...combinedEntry(process.env,source,tree,spawnSync('git',['merge-base','--is-ancestor',source,'origin/main']).status===0),workflowId:workflow.id,startedAt:releaseRun.run_started_at});
   assert(entry.publish,'Read-only verification cannot publish');
-  validateReleaseRef(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
+  reviewedVersion(source);
+  validateSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
   same(await selectUpstream(selection.runId,entry,selection.sourceCIRun),selection);
   validateCombinedPhase(releaseRun,currentJobs(releaseRun),entry);
   const identity=await authenticatePackets(root,selection);await combinedSecurity(root,identity);
@@ -949,11 +991,12 @@ async function main() {
     const identity=await readJSON(args[0]);assert(hash(await readFile(args[1]))===identity.scanArchiveSHA256,'Builder scan archive changed');
     const report=await readJSON(args[2]);builderConfigDigest(identity.configDigest,report.Metadata?.ImageID);validateRuntimeReportIdentity(identity,report);
   });
+  else if(mode==='source-version')console.log(reviewedVersion(sourceGit('rev-parse','HEAD').toString().trim()));
   else if(mode==='combined-resolve')await combinedResolve(args[0]);
   else if(mode==='combined-fetch')await combinedFetch(args[0],args[1]);
   else if(mode==='combined-seal'){
     await combinedSeal(args[0]);const identity=await readJSON(resolve(args[0],'runtime/identity.json'));
-    if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`index_digest=${identity.indexDigest}\nconfig_digest=${identity.configDigest}\n`,{flag:'a'});
+    if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`version=${version}\nindex_digest=${identity.indexDigest}\nconfig_digest=${identity.configDigest}\n`,{flag:'a'});
   }
   else if(mode==='combined-revalidate')await combinedRevalidate(args[0]);
   else if(mode==='combined-download'){
@@ -1057,7 +1100,7 @@ async function main() {
   else if(mode==='seal'){
     assert(process.env.RUNTIME_RESULT==='success'&&process.env.BROWSER_RESULT==='success');
     const directory=args[0],identity=await readJSON(resolve(directory,'identity.json')),ctx=context();
-    await writeJSON(resolve(directory,'qualification.json'),{schemaVersion:1,version,repositoryId,purpose:ctx.purpose,promotionEligible:ctx.purpose==='release',context:ctx,jobResults:{runtime:process.env.RUNTIME_RESULT,browser:process.env.BROWSER_RESULT},archiveSHA256:identity.archiveSHA256,indexDigest:identity.indexDigest,files:await snapshot(directory)});
+    await writeJSON(resolve(directory,'qualification.json'),{schemaVersion:1,version:historicalVersion,repositoryId,purpose:ctx.purpose,promotionEligible:ctx.purpose==='release',context:ctx,jobResults:{runtime:process.env.RUNTIME_RESULT,browser:process.env.BROWSER_RESULT},archiveSHA256:identity.archiveSHA256,indexDigest:identity.indexDigest,files:await snapshot(directory)});
     await verifyPacket(directory,ctx);
   } else if(mode==='verify-run'){
     const selected=validateRun(await readJSON(args[0]),await readJSON(args[1]),await readJSON(args[2]),process.env.GITHUB_SHA);
@@ -1066,7 +1109,7 @@ async function main() {
   } else if(mode==='verify-packet'){
     const selected=await readJSON(args[1]);const result=await verifyPacket(args[0],{purpose:'release',pullRequest:null,sourceCommit:process.env.GITHUB_SHA,sourceTree:context().sourceTree,runId:selected.runId,runAttempt:selected.runAttempt,startedAt:selected.startedAt,artifactCreatedAt:selected.artifactCreatedAt});
     if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`archive_sha256=${result.identity.archiveSHA256}\nindex_digest=${result.identity.indexDigest}\n`,{flag:'a'});
-  } else if(mode==='tags')validateTags(await readJSON(args[0]));
+  } else if(mode==='tags')validateTags(await readJSON(args[0]),reviewedVersion(process.env.GITHUB_SHA));
   else if(mode==='release-ref')validateReleaseRef(run('git',['ls-remote','--exit-code','origin','refs/tags/v1.2.4','refs/tags/v1.2.4^{}']).toString(),process.env.GITHUB_SHA);
   else if(mode==='quality'){const ctx=context();validateQuality(await readJSON(args[0]),await readJSON(args[1]),ctx.sourceCommit,ctx);}
   else if(mode==='zip-members'){

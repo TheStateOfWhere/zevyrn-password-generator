@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import {version,coordinatedVersion,versionMetadataFiles} from '../scripts/release-integrity.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -10,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { screenshotDirectory } from './browser-artifacts.mjs';
 const read = name => readFile(new URL('../'+name, import.meta.url), 'utf8');
+// The Dockerfile deliberately omits all three source-checkout markers. If any
+// remains, a missing required source file must fail rather than become a skip.
+const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
 
 test('daily published monitoring is isolated from weekly, PR, main and manual quality with no publication authority',{skip:!existsSync('.github/workflows/quality-security.yml')&&'Workflow contracts run on source checkout'},async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/quality-security.yml'));
@@ -158,7 +162,7 @@ test('retired maintenance entry points are absent and active manual recovery con
   assert.equal(packet.with.name,'release-qualified-${{ github.run_id }}-${{ github.run_attempt }}');
 });
 
-test('combined release isolates manual verification and enables only exact v1.2.4 publication', {skip:!existsSync('.github/workflows/release.yml')&&'Workflow contracts run on the source checkout'},async()=>{
+test('combined release isolates manual verification and requires exact source-version publication', sourceCheckoutOnly,async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const w=yaml.parse(await read('.github/workflows/release.yml'));
   assert.deepEqual(Object.keys(w.on).sort(),['push','workflow_dispatch']);assert.deepEqual(w.on.push,{tags:['v*']});
@@ -171,7 +175,7 @@ test('combined release isolates manual verification and enables only exact v1.2.
   for(const job of [resolveJob,qualify]){assert.deepEqual(job.permissions,{contents:'read',actions:'read'});assert(!job.environment&&!job.secrets);}
   assert.deepEqual(publish.needs,['resolve','qualify']);assert.deepEqual(publish.permissions,{contents:'read',actions:'read',packages:'write'});
   assert.equal(publish.environment,'zevyrn-ghcr-publication');
-  assert.equal(publish.if,"${{ startsWith(github.ref, 'refs/tags/v') && github.ref == 'refs/tags/v1.2.4' && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}");
+  assert.equal(publish.if,"${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}");
   assert.deepEqual(consumer.permissions,{});assert.deepEqual(consumer.needs,['qualify','publish']);assert(!consumer.environment);
   const all=JSON.stringify(w);assert(!all.includes('secrets.')&&!all.includes('vars.')&&!all.includes('pull_request_target'));
   for(const job of Object.values(w.jobs))for(const step of job.steps){assert(!step['continue-on-error']);if(step.uses?.startsWith('actions/checkout@')){assert.equal(step.with['persist-credentials'],false);assert.equal(step.with['fetch-depth'],0);}}
@@ -200,15 +204,15 @@ function locallyEligible(job,context){
   if(!dependencies.every(name=>context.needs[name]?.result==='success'))return false;
   if(job.if===undefined)return true;
   const expression=job.if.match(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/)?.[1];assert(expression);
-  const evaluate=new Function('github','needs','inputs','vars','env','startsWith','return Boolean('+expression+');');
-  return evaluate(context.github,context.needs,context.inputs,context.vars,context.env,(value,prefix)=>value.startsWith(prefix));
+  const evaluate=new Function('github','needs','inputs','vars','env','startsWith','format','return Boolean('+expression+');');
+  return evaluate(context.github,context.needs,context.inputs,context.vars,context.env,(value,prefix)=>value.startsWith(prefix),(template,value)=>template.replace('{0}',value));
 }
 const publicationContext=(event,ref,operation)=>({
   github:{event_name:event,ref},inputs:{operation},vars:{},env:{LIVE_PUBLICATION_ENABLED:'true'},
-  needs:{resolve:{result:'success',outputs:{publish:'true'}},qualify:{result:'success'}}
+  needs:{resolve:{result:'success',outputs:{publish:'true',version}},qualify:{result:'success',outputs:{version}}}
 });
 
-test('activated publication condition rejects inconsistent resolver outputs outside exact release entry points', {skip:!existsSync('.github/workflows/release.yml')&&'Workflow contracts run on the source checkout'},async t=>{
+test('activated publication condition rejects inconsistent resolver outputs outside exact release entry points', sourceCheckoutOnly,async t=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/release.yml')),job=w.jobs.publish;
   assert.doesNotMatch(job.if,/^\$\{\{\s*false\s*&&/);assert.equal(w.env.LIVE_PUBLICATION_ENABLED,'true');
   const cases=[
@@ -488,13 +492,18 @@ test('release metadata agrees and historical dictionary provenance stays unchang
   assert.equal(pkg.name,'zevyrn');
   assert.equal(lock.name,pkg.name);
   assert.equal(lock.packages[''].name,pkg.name);
-  assert.equal(pkg.version,'1.2.4');
+  assert.equal(pkg.version,version);
   assert.equal(lock.version,pkg.version);
   assert.equal(lock.packages[''].version,pkg.version);
   assert.match(await read('Dockerfile'),/org.opencontainers.image.title="Zevyrn"/);
-  assert.match(await read('Dockerfile'),/org.opencontainers.image.version="1.2.4"/);
-  assert.match(await read('public/index.html'),/class="version">v1.2.4/);
+  assert((await read('Dockerfile')).includes(`org.opencontainers.image.version="${version}"`));
+  assert((await read('public/index.html')).includes(`class="version">v${version}`));
   assert.equal(JSON.parse(await read('data/readability-overrides.json')).version,'0.4.0');
+});
+
+test('complete reviewed source metadata coordinates the release version',sourceCheckoutOnly,async()=>{
+  const metadata=Object.fromEntries(await Promise.all(versionMetadataFiles.map(async file=>[file,await read(file)])));
+  assert.equal(coordinatedVersion(file=>metadata[file]),version);
 });
 
 // Fixed v1.1.0 compatibility contracts. Normalize line endings only for portable
@@ -515,7 +524,7 @@ test('all legacy installation and proxy entry points retain their v1.1.0 content
 
 function legacyEquivalent(config) {
   return config
-    .replaceAll('zevyrn:1.2.4-local','keysmith:1.0.0-local')
+    .replaceAll(`zevyrn:${version}-local`,'keysmith:1.0.0-local')
     .replaceAll('${ZEVYRN_PORT:-${KEYSMITH_PORT:-18080}}','${KEYSMITH_PORT:-18080}')
     .replaceAll('${ZEVYRN_DOMAIN:-${KEYSMITH_DOMAIN:?Set ZEVYRN_DOMAIN or KEYSMITH_DOMAIN in .env}}','${KEYSMITH_DOMAIN:?Set KEYSMITH_DOMAIN in .env}')
     .replaceAll('${ZEVYRN_BIND_IP:-${KEYSMITH_BIND_IP:?Set ZEVYRN_BIND_IP or KEYSMITH_BIND_IP in .env}}','${KEYSMITH_BIND_IP:?Set KEYSMITH_BIND_IP in .env}')
@@ -630,7 +639,7 @@ test('Compose CLI renders both families and enforces .env/shell precedence and r
         const result=await render(file,settings);
         assert.ifError(result.error); assert.equal(result.status,0,result.stderr);
         const config=JSON.parse(result.stdout),app=config.services[service];
-        assert.equal(app.image,family==='native'?'zevyrn:1.2.4-local':'keysmith:1.0.0-local');
+        assert.equal(app.image,family==='native'?`zevyrn:${version}-local`:'keysmith:1.0.0-local');
         assert.equal(app.user,'10001:10001'); assert.equal(app.read_only,true);
         assert.deepEqual(app.cap_drop,['ALL']); assert.ok(app.security_opt.includes('no-new-privileges:true'));
         if(suffix) {
@@ -678,7 +687,7 @@ test('Compose CLI renders both families and enforces .env/shell precedence and r
     const prebuilt=await render('compose.ghcr.yaml');
     assert.equal(prebuilt.status,0,prebuilt.stderr);
     const app=JSON.parse(prebuilt.stdout).services.zevyrn;
-    assert.equal(app.image,'ghcr.io/thestateofwhere/zevyrn:1.2.4');assert.equal(app.build,undefined);
+    assert.equal(app.image,`ghcr.io/thestateofwhere/zevyrn:${version}`);assert.equal(app.build,undefined);
     assert.equal(app.user,'10001:10001');assert.equal(app.read_only,true);
     const override='ghcr.io/thestateofwhere/zevyrn@sha256:'+'a'.repeat(64);
     const selected=await render('compose.ghcr.yaml',{ZEVYRN_IMAGE:override});
@@ -689,4 +698,21 @@ test('Compose CLI renders both families and enforces .env/shell precedence and r
     assert.ok(temporary.split(/[\\/]/).at(-1).startsWith('zevyrn-config-'));
     await rm(temporary,{recursive:true,force:true});
   }
+});
+
+test('generic publication predicate accepts coordinated future outputs but rejects inconsistent identity and preserves protected boundaries',sourceCheckoutOnly,async()=>{
+  const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/release.yml')),job=w.jobs.publish;
+  const future=publicationContext('push','refs/tags/v2.3.4');future.needs.resolve.outputs.version='2.3.4';future.needs.qualify.outputs.version='2.3.4';assert.equal(locallyEligible(job,future),true);
+  for(const name of ['resolve','qualify'])for(const value of [undefined,'','9.9.9']){const c=structuredClone(future);c.needs[name].outputs.version=value;assert.equal(locallyEligible(job,c),false);}
+  const verify=structuredClone(future);verify.github.event_name='workflow_dispatch';verify.inputs.operation='verify';assert.equal(locallyEligible(job,verify),false);
+  assert.equal(job.environment,'zevyrn-ghcr-publication');assert.deepEqual(job.permissions,{contents:'read',actions:'read',packages:'write'});
+  assert.equal(w.jobs.resolve.outputs.version,'${{ steps.select.outputs.version }}');assert.equal(w.jobs.qualify.outputs.version,'${{ steps.seal.outputs.version }}');
+  const script=job.steps.map(s=>s.run??'').join('\n'),consumer=w.jobs.consumer.steps.map(s=>s.run??'').join('\n');
+  assert(script.indexOf('combined-revalidate')<script.indexOf('source-version'));assert(script.indexOf('source-version')<script.indexOf('skopeo login'));assert(script.includes('release-integrity.mjs tags'));
+  const code=await read('scripts/release-integrity.mjs'),revalidate=code.slice(code.indexOf('async function combinedRevalidate'),code.indexOf('export const monitoringSchedule'));
+  for(const guard of ['reviewedVersion(source)','combinedEntry(process.env','validateSourceTag','selectUpstream','validateCombinedPhase','authenticatePackets','combinedSecurity','validateReleaseReceipt'])assert(revalidate.includes(guard),guard);
+  assert(consumer.includes('org.opencontainers.image.version')&&consumer.includes('org.opencontainers.image.revision')&&consumer.includes('RepoDigests')&&consumer.includes('EXPECTED_INDEX')&&consumer.includes('EXPECTED_CONFIG'));
+  assert(!/docker (?:build|buildx build)|npm (?:test|run build)|release-integrity\.mjs browser/.test(w.jobs.qualify.steps.map(s=>s.run??'').join('\n')+'\n'+script));
+  // Local contracts preserve use of the fixed environment. Actual owner and
+  // exact-tag enforcement remain GitHub-hosted controls, not simulated here.
 });
