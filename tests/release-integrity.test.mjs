@@ -958,11 +958,15 @@ test('source version reader ignores cwd and environment and rechecks exact Git s
 test('source version CLI authenticates its own repository from four caller directories and fails closed on unavailable identity',sourceCheckoutOnly,t=>{
   const root=new URL('..',import.meta.url),script=new URL('../scripts/release-integrity.mjs',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1');
   const temporary=mkdtempSync(join(tmpdir(),'zevyrn-version-cwd-')),unrelated=join(temporary,'unrelated'),foreign=join(temporary,'foreign.git');mkdirSync(unrelated);
-  const git=(args,cwd=root)=>{const result=spawnSync('git',args,{cwd,encoding:'utf8'});assert.equal(result.status,0,result.stderr);return result.stdout.trim();};
-  const intended=git(['rev-parse','HEAD']),other=git(['rev-parse','HEAD^']);assert.notEqual(other,intended);
-  // Reuse existing objects without creating a commit or changing the source.
-  git(['clone','--bare','--shared',root.pathname.replace(/^\/([A-Za-z]:)/,'$1'),foreign]);git(['--git-dir='+foreign,'update-ref','HEAD',other]);
+  const git=(args,cwd=root,env=process.env)=>{const result=spawnSync('git',args,{cwd,env,encoding:'utf8'});assert.equal(result.status,0,result.stderr);return result.stdout.trim();};
+  const intended=git(['rev-parse','HEAD']);
+  // Independent fixture objects work even when the source checkout has no parent.
+  git(['init','--bare',foreign]);const foreignTree=git(['--git-dir='+foreign,'mktree']);
+  const other=git(['--git-dir='+foreign,'commit-tree',foreignTree,'-m','Independent foreign repository fixture'],root,{...process.env,GIT_AUTHOR_NAME:'Zevyrn test fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Zevyrn test fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'});
+  assert.notEqual(other,intended);git(['--git-dir='+foreign,'update-ref','HEAD',other]);
   assert.equal(git(['rev-parse','HEAD'],foreign),other);
+  assert.equal(git(['rev-list','--count','HEAD'],foreign),'1');
+  t.diagnostic('Independent foreign HEAD='+other+'; intended HEAD='+intended);
   for(const [label,cwd] of [['repository root',root],['nested directory',new URL('../scripts/',import.meta.url)],['non-Git directory',unrelated],['different Git repository',foreign]]){
     const result=spawnSync(process.execPath,[script,'source-version'],{cwd,env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});
     assert.equal(result.status,0,label+': '+result.stderr);assert.equal(result.stdout.trim(),version,label);t.diagnostic(label+': intended source version '+version);
