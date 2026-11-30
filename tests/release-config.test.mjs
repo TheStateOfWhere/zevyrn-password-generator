@@ -47,6 +47,78 @@ test('maintained scanner downloads use one source identity and verify bytes and 
   assert(integrity.includes('approvedTrivy.version'));assert(!/0\.76\.0|e24b1c51293c1b15/.test(helper+integrity));
 });
 
+test('bootstrap archive is authenticated before load and reaches security acceptance (actual shell controls)',sourceCheckoutOnly,async t=>{
+  const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/release.yml'));
+  const load=w.jobs.qualify.steps.find(s=>s.name==='Load exact retained images for scanning without building').run;
+  const scan=w.jobs.qualify.steps.find(s=>s.id==='runtime_scan').run,security=w.jobs.qualify.steps.find(s=>s.id==='security').run.replace(/\$\{\{[\s\S]*?\}\}/g,'success');
+  const line='skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/runtime/archive.oci.tar docker-daemon:zevyrn-release-runtime:scan';
+  assert.equal(load.split(line).length,2);
+  const original=load.replace(line+'\n','').replace('if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then',line+'\nif [ "$RELEASE_OPERATION" = bootstrap-latest ]; then');
+  const controls=String.raw`
+set -euo pipefail
+event() { printf '%s\n' "$1" >> events.txt; }
+sudo() { event tools; }
+skopeo() {
+  case "$*" in
+    *docker://*)
+      event archive-download
+      [ "$CASE" != download-failure ] || return 31
+      [ -f source-authenticated ] || { printf 'SOURCE_NOT_AUTHENTICATED\n' >&2; return 40; }
+      printf 'synthetic OCI; never sent to a registry\n' > qualified/runtime/archive.oci.tar ;;
+    *docker-daemon:zevyrn-release-runtime:scan*)
+      event load-attempt
+      [ -f qualified/runtime/archive.oci.tar ] || { printf 'MISSING_ARCHIVE\n' >&2; return 41; }
+      [ -f archive-authenticated ] || { printf 'ARCHIVE_NOT_AUTHENTICATED\n' >&2; return 42; }
+      event runtime-load; touch runtime-loaded ;;
+    *docker-daemon:zevyrn-release-builder:scan*) event builder-load ;;
+    *) printf 'UNEXPECTED_SKOPEO_OPERATION\n' >&2; return 43 ;;
+  esac
+}
+docker() { event builder-save; }
+jq() { printf 'synthetic-builder-id\n'; }
+node() {
+  if [ "$1" = --input-type=module ]; then event security-acceptance; "$NODE_BIN" "$@"; return; fi
+  case "$2" in
+    bootstrap-resolve)
+      event source-authentication
+      [ "$CASE" != source-failure ] || return 21
+      cp selection/selection.json "$3"; touch source-authenticated ;;
+    bootstrap-reference) printf 'fixture.invalid/approved@sha256:fixture\n' ;;
+    bootstrap-prepare)
+      event archive-authentication
+      [ -f qualified/runtime/archive.oci.tar ] || return 22
+      [ "$CASE" != archive-failure ] || return 23
+      printf '{}\n' > qualified/runtime/identity.json; touch archive-authenticated ;;
+    prepare-scan) [ -f runtime-loaded ] || return 24; event prepare-scan; touch scan-prepared ;;
+    scan-runtime) [ -f scan-prepared ] || return 25; event runtime-scan ;;
+    report) event runtime-report; printf '{"blocked":false,"blockingVulnerabilities":0,"secrets":0}\n' > qualified/runtime-scan.json ;;
+    trivy) event security-acceptance ;;
+    *) printf 'UNEXPECTED_NODE_OPERATION\n' >&2; return 26 ;;
+  esac
+}
+`;
+  const directory=await mkdtemp(join(tmpdir(),'zevyrn-bootstrap-order-')),shell=process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'/bin/bash';
+  try{
+    for(const scenario of ['valid','source-failure','download-failure','archive-failure','original-defect','normal']){
+      const cwd=join(directory,scenario);await mkdir(join(cwd,'selection'),{recursive:true});await writeFile(join(cwd,'selection/selection.json'),'{}\n');await writeFile(join(cwd,'events.txt'),'');
+      assert(!existsSync(join(cwd,'qualified/runtime/archive.oci.tar')),'Bootstrap starts without an archive');
+      if(scenario==='normal'){await mkdir(join(cwd,'qualified/runtime'),{recursive:true});await mkdir(join(cwd,'qualified/builder'));await writeFile(join(cwd,'qualified/runtime/archive.oci.tar'),'authenticated upstream fixture');await writeFile(join(cwd,'archive-authenticated'),'upstream authentication');}
+      const result=spawnSync(shell,['-c',controls+'\n'+(scenario==='original-defect'?original:load)+'\n'+scan+'\n'+security],{cwd,encoding:'utf8',env:{...process.env,CASE:scenario,RELEASE_OPERATION:scenario==='normal'?'release':'bootstrap-latest',RUNNER_TEMP:cwd.replaceAll('\\','/'),NODE_BIN:process.execPath.replaceAll('\\','/')}});
+      const events=(await readFile(join(cwd,'events.txt'),'utf8')).trim().split('\n');
+      if(['valid','normal'].includes(scenario)){assert.equal(result.status,0,result.stderr);assert(events.indexOf('runtime-load')<events.indexOf('prepare-scan'));assert(events.indexOf('prepare-scan')<events.indexOf('runtime-scan'));assert(events.indexOf('runtime-scan')<events.indexOf('security-acceptance'));
+        if(scenario==='valid'){assert(events.indexOf('source-authentication')<events.indexOf('archive-download'));assert(events.indexOf('archive-download')<events.indexOf('archive-authentication'));assert(events.indexOf('archive-authentication')<events.indexOf('runtime-load'));}}
+      else{assert.notEqual(result.status,0);assert(!events.includes('runtime-load'));assert(!events.includes('runtime-scan'));assert(!events.includes('security-acceptance'));
+        if(scenario==='original-defect'){assert.match(result.stderr,/MISSING_ARCHIVE/);assert(!events.includes('archive-download'));t.diagnostic('Original reviewed order reproduced: MISSING_ARCHIVE before download; no runtime load/security acceptance.');}
+        else if(scenario==='source-failure'){assert(events.includes('source-authentication'));assert(!events.includes('archive-download'));}
+        else if(scenario==='download-failure'){assert(events.includes('archive-download'));assert(!events.includes('archive-authentication'));}
+        else assert(events.includes('archive-authentication'));
+      }
+    }
+    const stage=w.jobs.publish.steps.find(s=>s.name==='Stage flat publication evidence outside the sealed packet');assert.equal(stage.if,'always()');assert.equal(stage.run,'node scripts/release-integrity.mjs stage-publication qualified publication-evidence');
+    const upload=w.jobs.publish.steps.find(s=>s.with?.name?.startsWith('release-publication-'));assert.equal(upload.if,'always()');assert.equal(upload.with.path,'publication-evidence/');
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 test('actual scanner shell blocks reject bad bytes and executed versions before database access (local recording controls)', {skip:!existsSync('.github/workflows/quality-security.yml')&&'Workflow contracts run on the source checkout'},async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),identity=JSON.parse(await read('scripts/ci-toolchain.json')).trivy;
   const directory=await mkdtemp(join(tmpdir(),'zevyrn-scanner-control-'));
@@ -148,8 +220,8 @@ test('retired release entry points are absent and active manual recovery contrac
   assert.deepEqual(release.on.workflow_dispatch.inputs.quality_run_id,{description:'Exact successful main quality run; no automatic substitution',required:true,type:'string'});
   const resolve=release.jobs.resolve.steps.find(s=>s.id==='select');
   assert.equal(resolve.env.QUALITY_RUN_ID,'${{ inputs.quality_run_id }}');
-  assert.equal(resolve.run,'node scripts/release-integrity.mjs combined-resolve selection.json');
-  const seal=release.jobs.qualify.steps.find(s=>s.id==='seal');assert.equal(seal.run,'node scripts/release-integrity.mjs combined-seal qualified');
+  assert(resolve.run.includes('node scripts/release-integrity.mjs combined-resolve selection.json'));assert(resolve.run.includes('bootstrap-resolve selection.json'));
+  const seal=release.jobs.qualify.steps.find(s=>s.id==='seal');assert(seal.run.includes('node scripts/release-integrity.mjs combined-seal qualified'));assert(seal.run.includes('bootstrap-seal qualified'));
   const packet=release.jobs.qualify.steps.find(s=>s.id==='packet');
   assert.equal(packet.with.path,'qualified/');assert.equal(packet.with['if-no-files-found'],'error');
   assert.equal(packet.with.name,'release-qualified-${{ github.run_id }}-${{ github.run_attempt }}');
@@ -210,15 +282,15 @@ test('combined release isolates manual verification and requires exact source-ve
   const w=yaml.parse(await read('.github/workflows/release.yml'));
   assert.deepEqual(Object.keys(w.on).sort(),['push','workflow_dispatch']);assert.deepEqual(w.on.push,{tags:['v*']});
   assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs),['operation','quality_run_id']);
-  assert.deepEqual(w.on.workflow_dispatch.inputs.operation.options,['verify','release']);assert.equal(w.on.workflow_dispatch.inputs.operation.default,'verify');
+  assert.deepEqual(w.on.workflow_dispatch.inputs.operation.options,['verify','release','bootstrap-latest']);assert.equal(w.on.workflow_dispatch.inputs.operation.default,'verify');
   assert.deepEqual(w.permissions,{});assert.equal(w.env.LIVE_PUBLICATION_ENABLED,'true');
-  assert.equal(w.concurrency.group,'zevyrn-ghcr-${{ github.ref_name }}-publication');assert.equal(w.concurrency['cancel-in-progress'],false);
+  assert.equal(w.concurrency.group,'zevyrn-ghcr-stable-publication');assert.equal(w.concurrency['cancel-in-progress'],false);
   assert.deepEqual(Object.keys(w.jobs),['resolve','qualify','publish','consumer']);
   const {resolve:resolveJob,qualify,publish,consumer}=w.jobs;
   for(const job of [resolveJob,qualify]){assert.deepEqual(job.permissions,{contents:'read',actions:'read'});assert(!job.environment&&!job.secrets);}
   assert.deepEqual(publish.needs,['resolve','qualify']);assert.deepEqual(publish.permissions,{contents:'read',actions:'read',packages:'write'});
   assert.equal(publish.environment,'zevyrn-ghcr-publication');
-  assert.equal(publish.if,"${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}");
+  assert(publish.if.includes("github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version)"));assert(publish.if.includes("inputs.operation == 'bootstrap-latest'"));assert(publish.if.includes("needs.resolve.outputs.publish == 'false'"));
   assert.deepEqual(consumer.permissions,{});assert.deepEqual(consumer.needs,['qualify','publish']);assert(!consumer.environment);
   const all=JSON.stringify(w);assert(!all.includes('secrets.')&&!all.includes('vars.')&&!all.includes('pull_request_target'));
   for(const job of Object.values(w.jobs))for(const step of job.steps){assert(!step['continue-on-error']);if(step.uses?.startsWith('actions/checkout@')){assert.equal(step.with['persist-credentials'],false);assert.equal(step.with['fetch-depth'],0);}}
@@ -230,11 +302,11 @@ test('combined release isolates manual verification and requires exact source-ve
   assert(!/raw\.json|\.tar|assets\//.test(diagnostics.with.path));
   const promotion=publish.steps.map(s=>s.run??'').join('\n');
   assert(promotion.includes('combined-download'));assert(promotion.indexOf('combined-revalidate')<promotion.indexOf('skopeo login'));
-  assert(promotion.includes('--all --preserve-digests'));assert(promotion.indexOf('release-integrity.mjs tags')<promotion.indexOf('skopeo copy'));
+  assert(promotion.includes('publish-stable qualified'));const implementation=await read('scripts/release-integrity.mjs');assert(implementation.includes("'copy','--all','--preserve-digests'"));assert(implementation.indexOf('validateVersionCollision({Repository:')<implementation.indexOf('await io.copy(target.version)'));
   assert(!/docker build|npm test|release-integrity\.mjs browser/.test(promotion));
   const anonymous=consumer.steps.map(s=>s.run??'').join('\n');
   assert(anonymous.includes('mktemp -d')&&anonymous.includes("printf '{}\\n'"));assert(anonymous.includes('unset DOCKER_AUTH_CONFIG REGISTRY_AUTH_FILE GH_TOKEN GITHUB_TOKEN'));
-  assert.equal((anonymous.match(/docker pull --platform linux\/amd64/g)||[]).length,4); // two recorded commands plus two actual pulls
+  assert.equal((anonymous.match(/docker pull --platform linux\/amd64/g)||[]).length,6); // two recorded commands plus two actual pulls
   assert(!/login|secrets\.|github\.token|download-artifact|checkout@/.test(JSON.stringify(consumer)));
   assert(anonymous.includes('tagExitCode')&&anonymous.includes('digestExitCode')&&anonymous.includes('docker version'));
 });
@@ -253,6 +325,19 @@ function locallyEligible(job,context){
 const publicationContext=(event,ref,operation)=>({
   github:{event_name:event,ref},inputs:{operation},vars:{},env:{LIVE_PUBLICATION_ENABLED:'true'},
   needs:{resolve:{result:'success',outputs:{publish:'true',version}},qualify:{result:'success',outputs:{version}}}
+});
+
+test('bootstrap latest uses the existing protected owner gate only for explicit successful main dispatch',sourceCheckoutOnly,async()=>{
+  const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/release.yml'));
+  const c=publicationContext('workflow_dispatch','refs/heads/main','bootstrap-latest');c.needs.resolve.outputs.publish='false';c.needs.resolve.outputs.bootstrap='true';
+  assert.equal(locallyEligible(w.jobs.publish,c),true);
+  for(const mutate of [c=>c.inputs.operation='verify',c=>c.inputs.operation='release',c=>c.github.event_name='pull_request',c=>c.github.event_name='push',c=>c.github.ref='refs/heads/feature',c=>c.github.ref='refs/tags/v1.2.4',c=>c.needs.resolve.outputs.bootstrap='false',c=>c.needs.resolve.outputs.publish='true',c=>c.needs.qualify.result='failure',c=>c.needs.qualify.result='cancelled',c=>c.needs.qualify.result='skipped',c=>c.needs.qualify.outputs.version='2.0.0']){const bad=structuredClone(c);mutate(bad);assert.equal(locallyEligible(w.jobs.publish,bad),false);}
+  assert.equal(w.jobs.publish.environment,'zevyrn-ghcr-publication');assert.deepEqual(w.jobs.publish.permissions,{contents:'read',actions:'read',packages:'write'});
+  assert.equal(w.concurrency.group,'zevyrn-ghcr-stable-publication');assert.equal(w.concurrency['cancel-in-progress'],false);
+  assert.deepEqual(Object.keys(w.jobs),['resolve','qualify','publish','consumer']);
+  const anonymous=w.jobs.consumer.steps.map(s=>s.run??'').join('\n');for(const required of ['LATEST_CONFIG','EXPECTED_LATEST','LATEST_SOURCE','LATEST_VERSION','latestExitCode','latest-image.json'])assert(anonymous.includes(required));
+  assert.deepEqual(w.jobs.consumer.permissions,{});assert(!JSON.stringify(w.jobs.consumer).includes('github.token'));
+  const impl=await read('scripts/release-integrity.mjs');for(const required of ["'published-alias'","historicalPromotionRenewed:false",'bootstrapTarget()',"'bootstrap-revalidate'",'Latest lacks authenticated protected publication evidence'])assert(impl.includes(required));
 });
 
 test('activated publication condition rejects inconsistent resolver outputs outside exact release entry points', sourceCheckoutOnly,async t=>{
@@ -751,7 +836,7 @@ test('generic publication predicate accepts coordinated future outputs but rejec
   assert.equal(job.environment,'zevyrn-ghcr-publication');assert.deepEqual(job.permissions,{contents:'read',actions:'read',packages:'write'});
   assert.equal(w.jobs.resolve.outputs.version,'${{ steps.select.outputs.version }}');assert.equal(w.jobs.qualify.outputs.version,'${{ steps.seal.outputs.version }}');
   const script=job.steps.map(s=>s.run??'').join('\n'),consumer=w.jobs.consumer.steps.map(s=>s.run??'').join('\n');
-  assert(script.indexOf('combined-revalidate')<script.indexOf('source-version'));assert(script.indexOf('source-version')<script.indexOf('skopeo login'));assert(script.includes('release-integrity.mjs tags'));
+  assert(script.indexOf('combined-revalidate')<script.indexOf('node scripts/release-integrity.mjs publish-stable'));assert((await read('scripts/release-integrity.mjs')).includes('reviewedVersion(source)'));assert(script.indexOf('combined-revalidate')<script.indexOf('skopeo login'));assert((await read('scripts/release-integrity.mjs')).includes('validateVersionCollision({Repository:'));
   const code=await read('scripts/release-integrity.mjs'),revalidate=code.slice(code.indexOf('async function combinedRevalidate'),code.indexOf('export const monitoringSchedule'));
   for(const guard of ['reviewedVersion(source)','combinedEntry(process.env','validateSourceTag','selectUpstream','validateCombinedPhase','authenticatePackets','combinedSecurity','validateReleaseReceipt'])assert(revalidate.includes(guard),guard);
   assert(consumer.includes('org.opencontainers.image.version')&&consumer.includes('org.opencontainers.image.revision')&&consumer.includes('RepoDigests')&&consumer.includes('EXPECTED_INDEX')&&consumer.includes('EXPECTED_CONFIG'));

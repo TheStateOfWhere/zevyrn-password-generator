@@ -1,13 +1,15 @@
 import {stableVersion,coordinatedVersion,versionMetadataFiles,reviewedVersion,validateSourceTag,version} from '../scripts/release-integrity.mjs';
+import {bootstrapTarget,bootstrapEntry,compareStable,latestDecision,publishStable,validateBootstrapReceipt,stableRegistryState} from '../scripts/release-integrity.mjs';
 import {test} from 'node:test';
 import {resolveQualitySelection} from '../scripts/release-integrity.mjs';
 import {qualityRoute,monitoringSchedule,monitoringContext,publishedMetadata,publishedSourceTag,retrievePublishedMetadata,validateMonitoringEvidence} from '../scripts/release-integrity.mjs';
 import {approvedTrivy} from '../scripts/ci-security.mjs';
 import {gzipSync} from 'node:zlib';
 import {Readable} from 'node:stream';
+import {rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync,readFileSync,existsSync,mkdirSync,renameSync,symlinkSync,cpSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,existsSync,mkdirSync,renameSync,symlinkSync,cpSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -15,6 +17,94 @@ import {qualityIdentity,validateQualityArtifact,validateQualityRecord,validateQu
 import {hash,inspectDockerGraph,inspectDockerArchive,validateScanIdentity,validateRuntimeReportIdentity,validateSBOMIdentity,validateCompleteScanEvidence,runtimeScanArgs,sanitizedFailureStages,sanitizedScannerMetadata,sanitizedScanSummary,assetSnapshot,validateRuntimeAssets,verifyRetainedAssets,nginxAssetSHA256,inspectGraph,diagnosticCode,inspectionDiagnostic,sanitizedToolIdentity,qualificationIdentity,validatePacketPurpose,validateConfig,validateRun,validateEvidence,validateTags,validateReleaseRef,validateQuality,verifyLoaded,verifyContainer,repository,repositoryId,suites} from '../scripts/release-integrity.mjs';
 const source='a'.repeat(40),tree='b'.repeat(40),now=Date.UTC(2026,10,16,5),sha='sha256:'+'c'.repeat(64);
 const clone=structuredClone;
+test('latest deployment channel never supplies or changes canonical source-version authority',()=>{
+  for(const expected of [version,'1.2.5','2.0.0']){const f=versionFixture(expected);f['compose.ghcr.yaml']=f['compose.ghcr.yaml'].replace('zevyrn:'+expected,'zevyrn:latest');assert.equal(coordinatedVersion(path=>f[path]),expected);
+    for(const alias of ['development','1.2.99','latest@sha256:'+ 'a'.repeat(64)]){const bad={...f,'compose.ghcr.yaml':f['compose.ghcr.yaml'].replace('zevyrn:latest','zevyrn:'+alias)};assert.throws(()=>coordinatedVersion(path=>bad[path]));}
+    const bad={...f,Dockerfile:f.Dockerfile.replace(expected,'9.9.9')};assert.throws(()=>coordinatedVersion(path=>bad[path]));
+  }
+});
+function aliasTransport(target,initial,options={}){
+  const state=clone(initial),writes=[],records=[],checks=[];let reads=0;
+  const io={authorize:async()=>{checks.push('authorization');assert(options.approved!==false,'Owner/source authorization rejected');if(options.expireAt===checks.length)throw Error('Expired post-approval evidence');},
+    state:async()=>{reads++;if(options.onRead)options.onRead(state,reads);return clone(state);},
+    copy:async tag=>{if(options.failCopy===tag)throw Error('Simulated copy failure');writes.push({tag,indexDigest:target.indexDigest});if(!state.tags.includes(tag))state.tags.push(tag);if(tag==='latest')state.latest={...target,authenticated:true};},
+    verify:async tag=>{if(options.failVerify===tag)throw Error('Simulated readback mismatch');assert(state.tags.includes(tag));},record:async record=>records.push(clone(record))};
+  return {io,state,writes,records,checks};
+}
+const oldStable=()=>({...bootstrapTarget(),authenticated:true});
+const nextStable=()=>({version:'1.2.5',sourceCommit:source,indexDigest:sha,configDigest:sha});
+test('latest write coordinator establishes only exact initial approved published alias, without version publication',async()=>{
+  const target=bootstrapTarget(),t=aliasTransport(target,{tags:['1.2.1','1.2.2','1.2.3','1.2.4'],latest:null});
+  const result=await publishStable(target,true,t.io);assert.deepEqual(t.writes,[{tag:'latest',indexDigest:target.indexDigest}]);assert.equal(result.versionPublication,'not-requested');assert.equal(result.latestPublication,'verified');
+  const same=aliasTransport(target,{tags:['1.2.4','latest'],latest:oldStable()});assert.equal((await publishStable(target,true,same.io)).latestPublication,'unchanged');assert.equal(same.writes.length,0);
+  for(const field of ['version','sourceCommit','indexDigest']){const bad={...target,[field]:field==='version'?'1.2.5':field==='sourceCommit'?source:sha};const t=aliasTransport(bad,{tags:['1.2.4'],latest:null});await assert.rejects(publishStable(bad,true,t.io));assert.equal(t.writes.length,0);}
+});
+test('latest stable advancement preserves qualified digest, while immutable destination collisions still reject',async()=>{
+  const target=nextStable(),t=aliasTransport(target,{tags:['1.2.4','latest'],latest:oldStable()});const result=await publishStable(target,false,t.io);
+  assert.deepEqual(t.writes.map(x=>x.tag),['1.2.5','latest']);assert(t.writes.every(x=>x.indexDigest===target.indexDigest));assert.equal(result.result,'success');assert(t.checks.length>=4);
+  const collision=aliasTransport(target,{tags:['1.2.4','1.2.5','latest'],latest:oldStable()});await assert.rejects(publishStable(target,false,collision.io),/already exists/);assert.equal(collision.writes.length,0);
+});
+test('latest ordering is numeric and prevents downgrade for older recovery and out-of-order publications',async()=>{
+  assert.equal(compareStable('1.2.9','1.2.10'),-1);assert.equal(compareStable('1.9.0','1.10.0'),-1);assert.equal(compareStable('2.0.0','1.99.99'),1);
+  const newer={version:'1.2.6',sourceCommit:tree,indexDigest:'sha256:'+'f'.repeat(64),authenticated:true};
+  const t=aliasTransport(nextStable(),{tags:['1.2.4','1.2.6','latest'],latest:newer});assert.equal((await publishStable(nextStable(),false,t.io)).latestPublication,'skip-older');assert.deepEqual(t.writes.map(x=>x.tag),['1.2.5']);assert.deepEqual(t.state.latest,newer);
+  const boot=aliasTransport(bootstrapTarget(),{tags:['1.2.4','1.2.6','latest'],latest:newer});await assert.rejects(publishStable(bootstrapTarget(),true,boot.io));assert.equal(boot.writes.length,0);
+  const concurrent=aliasTransport(nextStable(),{tags:['1.2.4','latest'],latest:oldStable()},{onRead:(s,n)=>{if(n===3){s.tags.push('1.2.6');s.latest=newer;}}});
+  await assert.rejects(publishStable(nextStable(),false,concurrent.io));assert.deepEqual(concurrent.writes.map(x=>x.tag),['1.2.5']);assert.equal(concurrent.records[0].result,'failure');
+});
+test('latest rejects unapproved, expired, invalid or conflicting state before alias mutation',async()=>{
+  const states=[{tags:['latest'],latest:null},{tags:['1.2.4','latest'],latest:{...oldStable(),authenticated:false}},{tags:['1.2.4','latest'],latest:{...oldStable(),version:'1.2.4-rc1'}},{tags:['1.2.4','latest'],latest:{...oldStable(),indexDigest:sha}},{tags:['1.2.4','1.2.4'],latest:null},{tags:['1.2.4'],latest:oldStable()}];
+  for(const state of states){const t=aliasTransport(bootstrapTarget(),state);await assert.rejects(publishStable(bootstrapTarget(),true,t.io));assert.equal(t.writes.length,0);}
+  for(const options of [{approved:false},{expireAt:1},{expireAt:3},{failVerify:'1.2.4'}]){const t=aliasTransport(bootstrapTarget(),{tags:['1.2.4'],latest:null},options);await assert.rejects(publishStable(bootstrapTarget(),true,t.io));assert.equal(t.writes.length,0);}
+});
+test('latest accurately records version failure, alias partial failure and readback uncertainty, without retries',async()=>{
+  for(const options of [{failCopy:'1.2.5'},{failCopy:'latest'},{failVerify:'latest'}]){const t=aliasTransport(nextStable(),{tags:['1.2.4','latest'],latest:oldStable()},options);await assert.rejects(publishStable(nextStable(),false,t.io));const result=t.records.at(-1);assert.equal(t.records.length,1);assert.equal(result.result,'failure');
+    if(options.failCopy==='1.2.5'){assert.equal(result.versionPublication,'write-attempted');assert.equal(t.writes.length,0);assert.equal(result.latestPublication,'not-started');}
+    else{assert.equal(result.versionPublication,'verified');assert.equal(result.classification,'ALIAS_OR_CONSUMER_PARTIAL_FAILURE');assert.equal(t.writes.filter(x=>x.tag==='1.2.5').length,1);}
+  }
+});
+function bootstrapReceiptFixture(){
+  const target=bootstrapTarget(),start=new Date(now-600000).toISOString(),entry={operation:'bootstrap-latest',publish:false,startedAt:start};
+  const context={entry,selection:{createdAt:start,startedAt:start},target,historicalPromotionRenewed:false};
+  const identity={...target,sourceTree:'27d9df1e244f5f25ac37ea25d0602af97f65c4c3',archiveSHA256:'a'.repeat(64),diffIDs:[sha]};
+  const files=Object.fromEntries(['selection.json','runtime/archive.oci.tar','runtime/identity.json','runtime-scan.json','release-scan-identity.json','scanner-version.json'].map(n=>[n,'b'.repeat(64)]));
+  const receipt={purpose:'published-alias',promotionEligible:false,aliasEligible:true,historicalPromotionRenewed:false,context,files,indexDigest:identity.indexDigest,archiveSHA256:identity.archiveSHA256};
+  const runtime={imageID:identity.configDigest,blocked:false,blockingVulnerabilities:0,secrets:0,results:[{type:'alpine',secrets:[],vulnerabilities:[]}]};
+  const scan={...identity,scanArchiveSHA256:'c'.repeat(64),runtimeImageID:identity.configDigest,scanners:['vuln','secret'],imageConfigScanners:['secret']};
+  return {receipt,context,identity,files,runtime,scan,scanner:evidenceFixture().evidence.scanner};
+}
+const checkBootstrap=(f,promotion=true)=>validateBootstrapReceipt(f.receipt,f.context,f.identity,f.files,f.runtime,f.scan,f.scanner,now,promotion);
+test('bootstrap freshness is new runtime/current tooling evidence, never renewal of historical promotion eligibility',()=>{
+  const f=bootstrapReceiptFixture();checkBootstrap(f);
+  for(const change of [f=>f.receipt.promotionEligible=true,f=>f.receipt.purpose='release',f=>f.receipt.aliasEligible=false,f=>f.receipt.historicalPromotionRenewed=true,f=>f.context.historicalPromotionRenewed=true,f=>f.context.entry.operation='verify',f=>f.context.entry.publish=true,f=>f.context.target={...f.context.target,indexDigest:sha},f=>f.identity.sourceCommit=source,f=>f.identity.sourceTree=tree,f=>f.context.selection.createdAt=new Date(now-86400001).toISOString(),f=>f.scanner.VulnerabilityDB.DownloadedAt=new Date(now-3600001).toISOString(),f=>f.scanner.VulnerabilityDB.NextUpdate=new Date(now-1).toISOString(),f=>delete f.files['runtime-scan.json'],f=>f.runtime.secrets=1,f=>f.runtime.blocked=true,f=>f.runtime.results=[],f=>f.runtime.results[0].vulnerabilities=[{severity:'HIGH'}],f=>f.scan.imageConfigScanners=[],f=>f.scan.scanners=['vuln'],f=>f.scanner.Version='invalid']){const bad=bootstrapReceiptFixture();change(bad);assert.throws(()=>checkBootstrap(bad));}
+  assert.throws(()=>validatePacketPurpose(f.receipt,{purpose:'release',pullRequest:null}));
+});
+test('bootstrap entry rejects PR, verification-only, tag, changed tooling and unapproved publication contexts',()=>{
+  const env={...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true'};assert.equal(bootstrapEntry(env,source,tree,true).operation,'bootstrap-latest');
+  for(const change of [e=>e.GITHUB_EVENT_NAME='pull_request',e=>e.GITHUB_EVENT_NAME='push',e=>e.RELEASE_OPERATION='verify',e=>e.RELEASE_OPERATION='release',e=>e.GITHUB_REF='refs/tags/v1.2.4',e=>e.GITHUB_WORKFLOW_SHA=tree,e=>e.GITHUB_SHA=tree,e=>e.LIVE_PUBLICATION_ENABLED='false']){const x=clone(env);change(x);assert.throws(()=>bootstrapEntry(x,source,tree,true));}
+  assert.throws(()=>bootstrapEntry(env,source,tree,false));
+});
+test('latest missing/expired bootstrap evidence fails in the actual write path with zero copies',async()=>{
+  for(const corrupt of [f=>delete f.files['runtime-scan.json'],f=>f.scanner.VulnerabilityDB.NextUpdate=new Date(now-1).toISOString(),f=>f.context.selection.createdAt=new Date(now-86400001).toISOString(),f=>f.runtime.secrets=1,f=>f.identity.configDigest=sha]){
+    const f=bootstrapReceiptFixture();corrupt(f);const t=aliasTransport(bootstrapTarget(),{tags:['1.2.4'],latest:null});t.io.authorize=async()=>checkBootstrap(f);await assert.rejects(publishStable(bootstrapTarget(),true,t.io));assert.equal(t.writes.length,0);
+  }
+  for(const latest of [null,oldStable()]){const t=aliasTransport(nextStable(),{tags:['1.2.4','1.2.6',...(latest?['latest']:[])],latest});await assert.rejects(publishStable(nextStable(),false,t.io),/no matching latest/);assert.equal(t.writes.length,0);}
+  const t=aliasTransport(nextStable(),{tags:['1.2.4','1.2.6','1.2.7','latest'],latest:{version:'1.2.6',sourceCommit:tree,indexDigest:sha,authenticated:true}});await assert.rejects(publishStable(nextStable(),false,t.io),/no matching latest/);assert.equal(t.writes.length,0);
+});
+test('actual latest registry reader authenticates paginated identity and rejects mismatches before write (synthetic HTTP)',async()=>{
+  const f=monitorFixture(),approved=[];const base=new Map([
+    ['tags/list?n=100',{body:{name:'thestateofwhere/zevyrn',tags:['1.2.4']},link:'</v2/thestateofwhere/zevyrn/tags/list?n=100&last=1.2.4>; rel="next"'}],
+    ['tags/list?n=100&last=1.2.4',{body:{name:'thestateofwhere/zevyrn',tags:['latest']},link:null}],
+    ['manifests/latest',{bytes:f.index,body:JSON.parse(f.index)}],['manifests/1.2.4',{bytes:f.index,body:JSON.parse(f.index)}],
+    ['manifests/'+f.target.platformDigest,{bytes:f.manifest,body:JSON.parse(f.manifest)}],['blobs/'+f.target.configDigest,{bytes:f.config,body:JSON.parse(f.config)}]
+  ]);
+  const read=async path=>{assert(base.has(path),path);return base.get(path);};
+  const state=await stableRegistryState(read,undefined,async target=>approved.push(target));assert.deepEqual(state.tags,['1.2.4','latest']);assert.equal(state.latest.indexDigest,f.target.indexDigest);assert.equal(approved.length,1);
+  for(const corrupt of [m=>m.set('tags/list?n=100',{body:{name:'wrong',tags:[]}}),m=>m.set('tags/list?n=100',{body:{name:'thestateofwhere/zevyrn',tags:[]},link:'<https://evil.invalid/v2/thestateofwhere/zevyrn/tags/list?n=100>; rel="next"'}),m=>m.set('manifests/latest',{bytes:Buffer.from('{}'),body:{}}),m=>m.set('blobs/'+f.target.configDigest,{bytes:Buffer.from('{}'),body:{}}),m=>m.set('manifests/1.2.4',{bytes:Buffer.from('{}'),body:{}})]){
+    const map=new Map(base);corrupt(map);const t=aliasTransport(nextStable(),{tags:[],latest:null});t.io.state=()=>stableRegistryState(async path=>map.get(path),undefined,async()=>{});await assert.rejects(publishStable(nextStable(),false,t.io));assert.equal(t.writes.length,0);
+  }
+  const t=aliasTransport(nextStable(),state);t.io.state=()=>stableRegistryState(read,undefined,async()=>{throw Error('Publication provenance unavailable');});await assert.rejects(publishStable(nextStable(),false,t.io));assert.equal(t.writes.length,0);
+});
 // Match the builder's deliberate source omissions, not a failed validation or
 // one missing file in an otherwise intended source checkout.
 const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
@@ -780,11 +870,11 @@ test('quality browser results require exact archive/assets, source, workflow, ru
   }
 });
 
-async function artifactZip(input=[{name:'assets/index.html'}],mutate=()=>{},zip64=false,context={}){
+async function artifactZip(input=[{name:'assets/index.html'}],mutate=()=>{},zip64=false,context={},includeManifest=true){
   const {yauzl,yazl}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const entries=input.map(entry=>({...entry,data:Buffer.from(entry.data??'fixture contents')}));
   const record={...context,schemaVersion:1,purpose:'quality',promotionEligible:false,files:Object.fromEntries(entries.filter(e=>!e.name.endsWith('/')).map(e=>[e.name,hash(e.data)]))};
-  entries.push({name:'quality.json',data:Buffer.from(JSON.stringify(record))});
+  if(includeManifest)entries.push({name:'quality.json',data:Buffer.from(JSON.stringify(record))});
   const archive=new yazl.ZipFile(),chunks=[],complete=new Promise((resolve,reject)=>{archive.outputStream.on('data',chunk=>chunks.push(chunk));archive.outputStream.on('end',()=>resolve(Buffer.concat(chunks)));archive.outputStream.on('error',reject);});
   for(const entry of entries){
     const directory=entry.name.endsWith('/'),placeholder='x'.repeat(Buffer.byteLength(entry.name)-(directory?1:0))+(directory?'/':'');
@@ -807,6 +897,33 @@ async function artifactZip(input=[{name:'assets/index.html'}],mutate=()=>{},zip6
   }}finally{reader.close();}
   mutate(bytes,positions);return bytes;
 }
+
+test('flat publication staging feeds the strict authenticated ZIP consumer without changing sealed evidence',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'zevyrn-publication-stage-')),packet=join(root,'qualified'),staged=join(root,'publication-evidence');mkdirSync(packet);
+  const receipt=JSON.stringify({purpose:'release',promotionEligible:true,version:'1.2.5',indexDigest:sha,entry:{sourceCommit:source,runId:42,runAttempt:1}});
+  writeFileSync(join(packet,'release.json'),receipt);writeFileSync(join(packet,'transport.json'),'sealed fixture');writeFileSync(join(packet,'archive.oci.tar'),'synthetic archive; not a registry image');
+  writeFileSync(join(root,'published-digest.txt'),sha+'\n');const partial={result:'failure',versionPublication:'verified',latestPublication:'write-attempted'},success={result:'success',versionPublication:'verified',latestPublication:'verified'};writeFileSync(join(root,'publication.json'),JSON.stringify(success));
+  writeFileSync(join(root,'registry-auth.json'),'synthetic credential sentinel');writeFileSync(join(packet,'raw.json'),'synthetic raw-secret sentinel');
+  try{
+    const before=await snapshot(packet),call=(destination=staged)=>spawnSync(process.execPath,['scripts/release-integrity.mjs','stage-publication',packet,destination],{encoding:'utf8'});
+    const result=call();assert.equal(result.status,0,result.stderr);const names=['publication.json','published-digest.txt','release.json'];assert.deepEqual(readdirSync(staged).sort(),names);
+    assert.deepEqual(await snapshot(packet),before,'Staging must not alter the sealed packet');
+    const sources={'release.json':join(packet,'release.json'),'published-digest.txt':join(root,'published-digest.txt'),'publication.json':join(root,'publication.json')};
+    for(const name of names)assert.equal(hash(readFileSync(join(staged,name))),hash(readFileSync(sources[name])));
+    assert(!existsSync(join(staged,'registry-auth.json'))&&!existsSync(join(staged,'raw.json'))&&!existsSync(join(staged,'archive.oci.tar')));
+    const entries=names.map(name=>({name,data:readFileSync(join(staged,name))})),bytes=await artifactZip(entries,()=>{},false,{},false),destination=join(root,'authenticated-download');
+    await qualityZip(bytes,'sha256:'+hash(bytes),destination,{files:['release.json','published-digest.txt','publication.json']});
+    assert.equal(JSON.parse(readFileSync(join(destination,'release.json'))).indexDigest,sha);assert.equal(readFileSync(join(destination,'published-digest.txt'),'utf8').trim(),sha);assert.deepEqual(JSON.parse(readFileSync(join(destination,'publication.json'))),success,'Successful outcome bytes remain intact');
+    const invalid=[entries.map(e=>e.name==='release.json'?{...e,name:'qualified/release.json'}:e),[...entries,{name:'registry-auth.json',data:'synthetic credential sentinel'}],[...entries,entries[1]]];
+    for(let i=0;i<invalid.length;i++){const bad=await artifactZip(invalid[i],()=>{},false,{},false),target=join(root,'invalid-'+i);await assert.rejects(qualityZip(bad,'sha256:'+hash(bad),target,{files:['release.json','published-digest.txt','publication.json']}),error=>diagnosticCode(error)==='QUALITY_ZIP_INVALID');assert(!existsSync(target),'Invalid layout rejected before extraction');}
+    t.diagnostic('Original reviewed qualified/release.json layout rejected by the unchanged QUALITY_ZIP_INVALID boundary.');
+    assert.notEqual(call().status,0,'Existing staging directory must not be merged or overwritten');assert.notEqual(call(join(packet,'staging')).status,0,'Staging inside the sealed packet must fail');assert.deepEqual(await snapshot(packet),before);
+    const incomplete=join(root,'partial-run');mkdirSync(incomplete);mkdirSync(join(incomplete,'qualified'));writeFileSync(join(incomplete,'qualified/release.json'),receipt);writeFileSync(join(incomplete,'publication.json'),JSON.stringify(partial));
+    const failed=spawnSync(process.execPath,['scripts/release-integrity.mjs','stage-publication',join(incomplete,'qualified'),join(incomplete,'publication-evidence')],{encoding:'utf8'});assert.equal(failed.status,0,failed.stderr);
+    assert.deepEqual(readdirSync(join(incomplete,'publication-evidence')).sort(),['publication.json','release.json']);assert.deepEqual(JSON.parse(readFileSync(join(incomplete,'publication-evidence/publication.json'))),partial);assert(!existsSync(join(incomplete,'publication-evidence/published-digest.txt')),'Do not invent a missing observed digest');
+    writeFileSync(join(incomplete,'publication.json'),JSON.stringify(success));const invalidSuccess=spawnSync(process.execPath,['scripts/release-integrity.mjs','stage-publication',join(incomplete,'qualified'),join(incomplete,'incomplete-success')],{encoding:'utf8'});assert.notEqual(invalidSuccess.status,0,'Incomplete successful publication must fail staging');
+  }finally{await rm(root,{recursive:true,force:true});}
+});
 
 function zipCLI(bytes,expectedDigest='sha256:'+hash(bytes)){
   const root=mkdtempSync(join(tmpdir(),'zevyrn-quality-zip-')),file=join(root,'artifact.zip'),destination=join(root,'packet');writeFileSync(file,bytes);
