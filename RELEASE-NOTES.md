@@ -1,8 +1,8 @@
 # Distribution status — November 30, 2026
 
-Docker images and Git source tags for v1.2.3 and v1.2.4 are published. GitHub
-Release entries for those versions have not yet been created; GitHub Releases
-Latest still designates v1.2.2. That designation is separate from Docker aliases.
+Docker images and Git source tags for v1.2.3 and v1.2.4 were already published.
+Their GitHub Release metadata was published on November 30, 2026; v1.2.4 is
+GitHub Releases Latest. That designation is separate from Docker aliases.
 The recommended current stable image is `ghcr.io/thestateofwhere/zevyrn:latest`.
 
 The protected latest bootstrap completed on November 30 in

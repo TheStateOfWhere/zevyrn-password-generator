@@ -9,10 +9,10 @@ are unchanged by historical endpoint retirement.
 
 ## GitHub Release metadata after successful publication
 
-As of November 30, 2026, v1.2.3/v1.2.4 Docker images and source tags exist, but
-their GitHub Release entries have not been created. GitHub Releases Latest is
-still v1.2.2. Backfilling those metadata entries requires separate owner
-authorization; it does not require another image publication or qualification.
+The v1.2.3/v1.2.4 GitHub Release metadata backfill completed on November 30, 2026;
+v1.2.4 is GitHub Releases Latest. It used existing tags and approved notes, with
+no new application build, image publication or qualification. Further Release
+metadata changes require separate owner authorization.
 The v1.2.3 entry must retain its historical anonymous Engine pull as deferred,
 not passed; metadata synchronization must not manufacture a release to clear it.
 

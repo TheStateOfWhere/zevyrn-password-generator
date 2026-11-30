@@ -115,9 +115,9 @@ certificate authority is assumed. Keep private keys outside the repository;
 never treat `curl -k` as successful HTTPS verification.
 
 Docker image publication, Git source tags and GitHub Release entries are separate.
-The images and source tags for v1.2.3/v1.2.4 exist; their GitHub Release entries
-have not yet been created as of November 30, 2026. The GitHub Releases Latest
-designation still points to v1.2.2; it does not control Docker `latest`.
+GitHub Releases for v1.2.3 and v1.2.4 are published.
+[GitHub Releases Latest](https://github.com/TheStateOfWhere/zevyrn-password-generator/releases/latest) is v1.2.4.
+That designation is separate from Docker `latest`.
 See [publication records](RELEASE-NOTES.md) and the
 [maintainer release process](docs/RELEASING.md).
 
