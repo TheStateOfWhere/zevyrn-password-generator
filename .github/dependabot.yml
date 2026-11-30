@@ -12,6 +12,3 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    exclude-paths:
-      - .github/workflows/publish-qualified-image.yml
-      - .github/workflows/ghcr-readonly-diagnostic.yml

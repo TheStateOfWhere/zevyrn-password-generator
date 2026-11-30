@@ -623,7 +623,7 @@ test('security stages collect independent sanitized evidence and require every a
     assert(steps.every(s=>!s['continue-on-error']));
   }
 });
-test('candidate quality validation checks pinned base, patched packages and hardened execution without publication',{skip:!existsSync('.github/workflows/quality-security.yml')&&'Workflow contracts execute on the source checkout'},()=>{
+test('candidate quality validation checks pinned base, patched packages and hardened execution without publication',sourceCheckoutOnly,()=>{
   const require=createRequire(import.meta.url),{yaml}=require('playwright-core/lib/utilsBundle');
   const quality=yaml.parse(readFileSync('.github/workflows/quality-security.yml','utf8'));
   assert(Object.hasOwn(quality.on,'pull_request'));assert.deepEqual(quality.permissions,{contents:'read'});
@@ -643,7 +643,7 @@ test('candidate quality validation checks pinned base, patched packages and hard
       for(const line of (step.run??'').split('\n').filter(line=>line.includes('skopeo copy')))assert.match(line,/(?:oci-archive:artifacts\/security\/archive\.oci\.tar docker-daemon:zevyrn-ci-runtime:latest|"oci-archive:\$RUNNER_TEMP\/retained-builder\/builder\.oci\.tar" docker-daemon:zevyrn-ci-builder:latest)$/);
     }
   }
-  assert.deepEqual(Object.keys(yaml.parse(readFileSync('.github/workflows/publish-qualified-image.yml','utf8')).on),['workflow_dispatch']);
+  for(const path of ['.github/workflows/publish-qualified-image.yml','.github/workflows/ghcr-readonly-diagnostic.yml'])assert(!existsSync(path),'Historical dispatch endpoint must remain retired');
   const combined=yaml.parse(readFileSync('.github/workflows/release.yml','utf8'));
   assert.deepEqual(combined.permissions,{});
   for(const name of ['resolve','qualify']){assert.deepEqual(combined.jobs[name].permissions,{contents:'read',actions:'read'});assert(!combined.jobs[name].environment);}
