@@ -1,5 +1,12 @@
 # Validation and release process
 
+The two maintained workflow files are `.github/workflows/quality-security.yml`
+and `.github/workflows/release.yml`. Quality covers PR/main validation, weekly
+source validation and daily monitoring of the independently pinned published
+image. Release covers tag-driven qualification/publication and explicit manual
+verification or recovery. Their triggers, jobs, permissions and approval gates
+are unchanged by historical endpoint retirement.
+
 ## Milestone 2B engineering acceptance — complete
 
 Accepted main `52ed2054bfe0618ec7c76ba3e541638300feaceb` has tree
@@ -231,10 +238,11 @@ Git history preserves the original files; no archived YAML copies are needed.
 Shared legacy validators, historical fixtures, release evidence and Python
 controllers remain intact. Unknown external callers of the retired dispatch
 endpoints have not been verified absent; operators must use the combined entry
-point and its documented inputs. The historical `publish-qualified-image.yml`
-and `ghcr-readonly-diagnostic.yml` remain unchanged for Milestone 4 review.
+point and its documented inputs. Phase 4A retires the remaining historical
+endpoints as described below; the Python controller and qualified-source
+preparation machinery remain unchanged.
 
-Workflow files decrease from six to four; the final maintained target is two.
+Milestone 2D decreased workflow files from six to four; Phase 4A reduces four to two.
 Deleting inactive entry points adds no measured runner-time savings. The actual
 v1.2.4 release used one workflow/four jobs and 174 runner-seconds versus 364
 seconds for the prior comparable release path (52.2% lower; cache/runner timing
@@ -249,6 +257,52 @@ Historical freshness refresh `45939378824` belongs to source
 The standalone v1.2.3 anonymous Docker Engine pull check remains deferred, not
 passed and nonblocking; a later release's consumer check cannot clear it.
 
+### Historical v1.2.1 endpoint retirement — Phase 4A
+
+This change removes only these two remaining historical workflow files:
+
+| Retired path under `.github/workflows/` | Exact restoration Git blob |
+| --- | --- |
+| `publish-qualified-image.yml` | `3cf7506af15e95b0500cd9389d5f33ff6a92209c` |
+| `ghcr-readonly-diagnostic.yml` | `34eb64f75a8b6513f15b6501532964f5203b465b` |
+
+Both can be restored from commit `68185dec898da5da50a90f7c1ba3613c429d4493`.
+The publisher was a frozen v1.2.1 manual interface with `mode` values `inspect`,
+`authorize`, `publish`, `publish-first` and `verify-public`, plus an optional
+`draft_asset_id`. The diagnostic was a manual v1.2.1 read-only registry probe
+with no inputs. Neither is invoked by the maintained workflows. Their known
+internal references were configuration/integrity tests, Dependabot exclusions
+and this guide. Retained historical execution evidence records 11 publisher
+runs (latest October 28, 2026 UTC) and one diagnostic run (October 23, 2026 UTC).
+Those records and all original engineering, qualification and publication
+evidence remain preserved; deletion does not revoke or replace past results.
+
+The two historical default-branch dispatch endpoints will no longer be available
+after integration. Historical operator dispatches are known; unidentified
+external scripts or consumers have not been proven absent. Retirement is accepted
+with that residual uncertainty. Callers must use the maintained workflows and
+their documented inputs; no compatibility wrapper or replacement workflow is
+introduced. Existing tags, published images and fixed historical validators and
+fixtures remain intact. Actual generic protected publication remains deferred
+until the next legitimate separately authorized release; no artificial release
+is required for this retirement.
+
+Restoration requires separate authorization and a reviewed feature branch:
+
+```bash
+git restore --source=68185dec898da5da50a90f7c1ba3613c429d4493 -- .github/workflows/publish-qualified-image.yml .github/workflows/ghcr-readonly-diagnostic.yml
+```
+
+Verify both restored blobs, then coordinate workflow-inventory tests, Dependabot
+exclusions and this guide before integration. If GitHub has subsequently disabled
+the historical workflow IDs, re-enabling them is a separate authorized external
+configuration action. Historical assets, external evidence or approval settings
+may also need independent review; restoring YAML does not guarantee operational
+readiness or authorize dispatch, tag changes, approval bypass or republication.
+Do not change current protected-environment rules or immutable releases merely
+to make a historical workflow runnable. Git history supplies the original bytes;
+no duplicate workflow, backup tag or archival YAML copy is needed.
+
 ## Weekly dependency maintenance
 
 [Dependabot configuration](../.github/dependabot.yml) checks root npm dependencies,
@@ -257,11 +311,10 @@ Monday, at a GitHub-assigned time. Updates use ordinary individual PRs targeting
 the default branch; no grouping, automatic approval, merging or publication is
 configured. See the [official configuration reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference).
 
-The Actions entry uses documented `exclude-paths`, relative to `/`, for only
-`.github/workflows/publish-qualified-image.yml` and
-`.github/workflows/ghcr-readonly-diagnostic.yml`. Their files and history remain
-intact. `quality-security.yml` and `release.yml` remain eligible, including actions
-also used by the excluded files. Review new full commit SHA pins and their release
+The Actions entry has no path exclusions after historical workflow retirement.
+Both `quality-security.yml` and `release.yml` remain eligible for standard weekly
+updates, including actions formerly shared with retired workflows. Review new
+full commit SHA pins and their release
 references; do not replace SHA pins with floating tags. Docker PRs require review
 of both tag and immutable digest, supported platform, final runtime metadata,
 package floors and fresh security results. Custom scanner downloads, APK upgrade

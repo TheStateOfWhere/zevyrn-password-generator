@@ -73,34 +73,26 @@ test('actual scanner shell blocks reject bad bytes and executed versions before 
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 
-test('Dependabot checks exactly three root ecosystems weekly and excludes only historical workflow paths', {skip:!existsSync('.github/workflows/quality-security.yml')&&'Dependabot contracts run on the source checkout'},async()=>{
+test('Dependabot checks exactly three root ecosystems weekly with both maintained workflows eligible',sourceCheckoutOnly,async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const config=yaml.parse(await read('.github/dependabot.yml'));
   assert.deepEqual(Object.keys(config).sort(),['updates','version']);assert.equal(config.version,2);
   assert(Array.isArray(config.updates));assert.equal(config.updates.length,3);
   assert.deepEqual(config.updates.map(update=>update['package-ecosystem']).sort(),['docker','github-actions','npm']);
   for(const update of config.updates){
-    const keys=['directory','package-ecosystem','schedule'];if(update['package-ecosystem']==='github-actions')keys.push('exclude-paths');
+    const keys=['directory','package-ecosystem','schedule'];
     // No groups, dependency-name ignores, credentials, custom update hooks or alternate targets.
     assert.deepEqual(Object.keys(update).sort(),keys.sort());
     assert.equal(update.directory,'/');assert.deepEqual(update.schedule,{interval:'weekly'});
   }
-  const actions=config.updates.find(update=>update['package-ecosystem']==='github-actions');
-  const historical=['.github/workflows/ghcr-readonly-diagnostic.yml','.github/workflows/publish-qualified-image.yml'];
-  assert.deepEqual([...actions['exclude-paths']].sort(),historical);
-  // These are literal paths relative to directory '/', not action-name ignores or globs.
-  const excluded=new Set(actions['exclude-paths']);
   const workflows=(await readdir(new URL('../.github/workflows/',import.meta.url))).filter(file=>/\.ya?ml$/.test(file)).map(file=>'.github/workflows/'+file);
-  assert.deepEqual(workflows.filter(path=>excluded.has(path)).sort(),historical);
-  assert.deepEqual(workflows.filter(path=>!excluded.has(path)).sort(),['.github/workflows/quality-security.yml','.github/workflows/release.yml']);
+  assert.deepEqual(workflows.sort(),['.github/workflows/quality-security.yml','.github/workflows/release.yml']);
   const uses=async path=>{
     const workflow=yaml.parse(await read(path));
     return Object.values(workflow.jobs).flatMap(job=>job.steps.flatMap(step=>step.uses?[step.uses]:[]));
   };
-  const maintained=(await Promise.all(workflows.filter(path=>!excluded.has(path)).map(uses))).flat();
+  const maintained=(await Promise.all(workflows.map(uses))).flat();
   assert(maintained.length>0);assert(maintained.every(action=>/^[^@]+@[0-9a-f]{40}$/.test(action)));
-  const historicalUses=(await Promise.all(historical.map(uses))).flat();
-  assert(maintained.some(action=>historicalUses.includes(action)),'Shared actions remain eligible in maintained files');
 });
 
 test('quality retains exact image/browser coverage with read-only fork-safe artifact transport', {skip:!existsSync('.github/workflows/quality-security.yml')&&'Workflow contracts run on the source checkout'},async()=>{
@@ -137,17 +129,18 @@ test('quality retains exact image/browser coverage with read-only fork-safe arti
   assert(browserScript.includes('packet/assets'));assert(browserScript.includes('release-integrity.mjs browser packet'));assert(browserScript.includes('quality-browser-result'));
 });
 
-test('retired maintenance entry points are absent and active manual recovery contracts remain available', {skip:!existsSync('.github/workflows/quality-security.yml')&&'Workflow contracts run on the source checkout'},async()=>{
+test('retired release entry points are absent and active manual recovery contracts remain available',sourceCheckoutOnly,async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
-  const retired=['qualify-maintenance-image.yml','publish-maintenance-image.yml'];
+  const retired=['qualify-maintenance-image.yml','publish-maintenance-image.yml','publish-qualified-image.yml','ghcr-readonly-diagnostic.yml'];
   for(const file of retired)assert(!existsSync('.github/workflows/'+file),file+' must remain retired');
   const files=(await readdir(new URL('../.github/workflows/',import.meta.url))).filter(f=>/\.ya?ml$/.test(f)).sort();
-  assert.deepEqual(files,['ghcr-readonly-diagnostic.yml','publish-qualified-image.yml','quality-security.yml','release.yml']);
+  assert.deepEqual(files,['quality-security.yml','release.yml']);
   for(const file of files){const text=await read('.github/workflows/'+file);for(const target of retired)assert(!text.includes(target),'Active workflow references '+target);}
   const guide=await read('docs/RELEASING.md'),security=await read('SECURITY.md');
   const [active,restoration]=guide.split('### Superseded maintenance workflow retirement');
   assert(restoration,'Git restoration guidance must remain available');
   for(const target of retired){assert(!active.includes(target));assert(!security.includes(target));assert(restoration.includes(target));}
+  for(const anchor of ['68185dec898da5da50a90f7c1ba3613c429d4493','3cf7506af15e95b0500cd9389d5f33ff6a92209c','34eb64f75a8b6513f15b6501532964f5203b465b'])assert(restoration.includes(anchor),'Missing historical restoration identity');
   const quality=yaml.parse(await read('.github/workflows/quality-security.yml'));
   assert(Object.hasOwn(quality.on,'workflow_dispatch'));assert.deepEqual(quality.on.push,{branches:['main']});
   assert(Object.hasOwn(quality.on,'pull_request'));
