@@ -1,10 +1,37 @@
-# Zevyrn 1.2.4 — release automation maintenance — in preparation, 2026-11-25
+# Distribution status — November 30, 2026
+
+Docker images and Git source tags for v1.2.3 and v1.2.4 are published. GitHub
+Release entries for those versions have not yet been created; GitHub Releases
+Latest still designates v1.2.2. That designation is separate from Docker aliases.
+The recommended current stable image is `ghcr.io/thestateofwhere/zevyrn:latest`.
+
+The protected latest bootstrap completed on November 30 in
+[run 46497591487](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46497591487),
+attempt 1. Owner approval, post-approval freshness, digest-preserving publication,
+actual anonymous Docker Engine 28.0.4 version/digest/latest pulls and hosted
+artifact authentication passed. Both `:latest` and `:1.2.4` select the immutable
+v1.2.4 index recorded below. Temporary main environment eligibility was removed;
+original owner protections and exact version-tag allowances were restored.
+
+This later distribution improvement is not a change shipped in the v1.2.4 tag.
+Future automatic latest advancement during an ordinary stable release remains
+unexercised. The bootstrap consumer did not start a container or test application
+health, and no implicit untagged pull was exercised. These limitations and all
+six existing deferred infrastructure requirements remain unchanged. The exact
+approval-click time was unavailable; the deployment gate release was recorded.
+Actual deployment upgrades, including FNXA-DK02, require separate acceptance.
+See [installation](INSTALLATION.md) for present-day recommendations. Historical
+version-specific changes and dated qualification results follow.
+
+---
+
+# Zevyrn 1.2.4 — release automation maintenance — published, 2026-11-27
 
 - Consolidates automatic PR validation into one quality/security workflow. Linux
   builds, scans, SBOM and hardening checks bind the retained runtime OCI; Windows
   authenticates that archive and runs all eight browser suites without a separate
   application compilation. Canonical compiler-byte checks remain on both platforms.
-- Prepares the combined release workflow to qualify retained main runtime and
+- Uses the combined release workflow to qualify retained main runtime and
   builder images with fresh vulnerability and file/configuration-secret scans,
   reusing already-bound application, Compose, compiler, SBOM, hardening and browser
   evidence without rebuilding or repeating those tests.
@@ -27,15 +54,28 @@ thresholds, exact builder dispositions, runtime hardening and public source/imag
 availability remain unchanged. Private/internal-or-localhost deployment remains
 supported. Artifact storage increases are accepted; optimization is deferred.
 
-This candidate is uncommitted and unpublished. Fresh exact-source main quality,
-protected environment tag eligibility and separately authorized release execution
-are required after integration. Milestone 2B evidence does not qualify v1.2.4.
+Published image: `ghcr.io/thestateofwhere/zevyrn:1.2.4` (Linux/amd64).
+Source tag `v1.2.4`: `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
+Immutable OCI index: `sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76`.
+[Exact-source main quality 45943394417](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/45943394417)
+and [protected release 45944211344](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/45944211344)
+passed. Publication preserved the qualified digest without rebuilding. Anonymous
+Docker Engine 28.0.4 tag and digest pulls passed in the isolated consumer job.
+Publication-time scans reported zero runtime vulnerabilities/secrets and zero
+unapproved blocking builder findings; these are dated observations, not a
+guarantee against future findings. Runtime packages included Nginx 1.30.8-r1,
+libxml2 2.13.9-r5, libexpat 2.11.0-r0, libxpm 3.5.20-r0 and zlib 1.4-r0.
+Later Dependabot, monitoring, scanner centralization, generic version coordination,
+main protections and historical tooling retirement are not part of this tag.
+The moving Docker `latest` channel is a separately maintained distribution alias;
+it does not change the v1.2.4 source tag or its historical Compose default.
+GitHub Release Latest is a separate designation.
 The historical v1.2.3 anonymous Docker Engine pull remains deferred, not passed
 and nonblocking. Historical release records below are preserved.
 
 ---
 
-# Zevyrn 1.2.3 — security maintenance — in preparation, 2026-11-24
+# Zevyrn 1.2.3 — security maintenance — published, 2026-11-24
 
 - Updates the official Nginx stable Alpine base to 1.30.8 at immutable index
   `sha256:6437a63b5c529f0e06162b3f593c0154cff6fa2ea0f94fd7c27928cb399e022d`.
@@ -81,13 +121,19 @@ For comparison, the same day's fresh scan of the exact published v1.2.2 digest
 reported four CRITICAL, three HIGH, ten MEDIUM and four LOW runtime findings.
 These are dated findings, not a guarantee against future disclosures.
 
-**v1.2.3 is not yet published.** The evidence above applies to the earlier
-candidate identity, not the newly versioned source. PR-only artifacts remain
-non-promotable. A fresh qualification of the final approved main commit and
-protected publication of that same retained artifact are still required.
-Planned image: `ghcr.io/thestateofwhere/zevyrn:1.2.3`; final release source,
-published OCI digest and publication workflow record are pending. The Nginx base
-digest above is not a Zevyrn release digest. Existing tags/images remain immutable.
+Published image: `ghcr.io/thestateofwhere/zevyrn:1.2.3` (Linux/amd64).
+Source tag `v1.2.3`: `225cd722e8a8b6500318d2990da5af9e369f2518`.
+Immutable OCI index: `sha256:51faf9a1f87479ce1d79a23996d9dd83043e134b5a9e2596601bcdfa8f52aec5`.
+[Final-source qualification 45348149388](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/45348149388)
+and [protected publication 45435337501](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/45435337501)
+passed; the same qualified artifact was published without rebuilding. Accepted
+publication-time runtime scans reported zero vulnerabilities/secrets and zero
+unapproved blocking builder findings. These dated results do not transfer
+qualification to another source. PR-only evidence remains non-promotable.
+The historical anonymous Docker Engine pull remains deferred, not passed and
+nonblocking; anonymous registry metadata retrieval is verified. The Nginx base
+digest above is distinct from the published application index. Existing
+tags/images remain immutable.
 
 # Zevyrn 1.2.2 — security maintenance — 2026-11-17
 
