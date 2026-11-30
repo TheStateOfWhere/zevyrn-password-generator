@@ -814,12 +814,29 @@ test('Compose CLI renders both families and enforces .env/shell precedence and r
     }
     const prebuilt=await render('compose.ghcr.yaml');
     assert.equal(prebuilt.status,0,prebuilt.stderr);
-    const app=JSON.parse(prebuilt.stdout).services.zevyrn;
-    assert.equal(app.image,`ghcr.io/thestateofwhere/zevyrn:${version}`);assert.equal(app.build,undefined);
+    const config=JSON.parse(prebuilt.stdout),app=config.services.zevyrn;
+    assert.deepEqual(Object.keys(config.services),['zevyrn']);
+    assert.equal(app.image,'ghcr.io/thestateofwhere/zevyrn:latest');assert.equal(app.build,undefined);
     assert.equal(app.user,'10001:10001');assert.equal(app.read_only,true);
-    const override='ghcr.io/thestateofwhere/zevyrn@sha256:'+'a'.repeat(64);
-    const selected=await render('compose.ghcr.yaml',{ZEVYRN_IMAGE:override});
-    assert.equal(selected.status,0,selected.stderr);assert.equal(JSON.parse(selected.stdout).services.zevyrn.image,override);
+    assert.equal(app.pull_policy,'missing');assert.equal(app.restart,'unless-stopped');
+    assert.deepEqual(app.cap_drop,['ALL']);assert(app.security_opt.includes('no-new-privileges:true'));
+    assert.equal(app.ports.length,1);assert.equal(app.ports[0].target,8080);
+    assert.equal(String(app.ports[0].published),'18080');assert.equal(app.ports[0].host_ip,'127.0.0.1');
+    assert.deepEqual(Object.keys(config.networks),['app']);assert.deepEqual(Object.keys(app.networks),['app']);
+    for(const override of ['ghcr.io/thestateofwhere/zevyrn:1.2.4','ghcr.io/thestateofwhere/zevyrn:1.2.3',
+      'ghcr.io/thestateofwhere/zevyrn@sha256:'+'a'.repeat(64),
+      'ghcr.io/thestateofwhere/zevyrn:1.2.4@sha256:'+'a'.repeat(64)]) {
+      const selected=await render('compose.ghcr.yaml',{ZEVYRN_IMAGE:override});
+      assert.equal(selected.status,0,selected.stderr);
+      const actual=JSON.parse(selected.stdout);
+      assert.equal(actual.services.zevyrn.image,override);
+      actual.services.zevyrn.image=app.image;
+      assert.deepEqual(actual,config,'Image override must preserve every other rendered setting');
+    }
+    const customPort=await render('compose.ghcr.yaml',{ZEVYRN_PORT:'18082'});
+    assert.equal(customPort.status,0,customPort.stderr);
+    assert.equal(String(JSON.parse(customPort.stdout).services.zevyrn.ports[0].published),'18082');
+    assert.equal(JSON.parse(customPort.stdout).services.zevyrn.ports[0].host_ip,'127.0.0.1');
   } finally {
     // Only the exact directory allocated by mkdtemp can be removed.
     assert.equal(resolve(temporary),join(resolve(tmpdir()),temporary.split(/[\\/]/).at(-1)));

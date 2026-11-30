@@ -1,16 +1,16 @@
 # Docker installation
 
-These instructions target **Zevyrn v1.2.4 release preparation** from the
+These instructions target the **published Zevyrn v1.2.4 stable image** from the
 [canonical GitHub repository](https://github.com/TheStateOfWhere/zevyrn-password-generator).
-The v1.2.4 prebuilt image is not yet published. Prebuilt commands below apply
-after verified publication; use the final source and digest recorded in release
-notes. PR qualification artifacts cannot be used as release images.
+See [release notes](RELEASE-NOTES.md) for its exact source, immutable image digest
+and accepted publication results. PR and verification-only artifacts cannot be
+used as published release images.
 See the [rename notes](docs/REPOSITORY-RENAME.md) for the completed repository
 rename and retained configuration identifiers.
 
 ## Supported deployment model
 
-Zevyrn source code and container images are intended for public distribution;
+Zevyrn source code and container images are publicly downloadable;
 the running application is supported only on private or internal networks,
 including localhost. Direct internet-facing deployment is unsupported. You are
 responsible for keeping access limited to your intended internal users.
@@ -37,30 +37,45 @@ to review updates and security findings.
 
 Select `compose.ghcr.yaml` for the prebuilt image, `compose.zevyrn.yaml` for a
 source build, or one complete Zevyrn Traefik/Caddy file for HTTPS. Do not combine
-these files. Existing installations keep their original files; the default
-`compose.yaml` deliberately uses legacy names.
+these files. Existing installations keep their original files; the repository-root
+`compose.yaml` deliberately uses legacy names, unlike the prebuilt example saved
+as `compose.yaml` in a separate deployment directory.
 
-Planned public image: **`ghcr.io/thestateofwhere/zevyrn:1.2.4`**, Linux/amd64.
-The immutable release OCI index is pending final-source qualification and
-publication. Published v1.2.2 records remain in [release notes](RELEASE-NOTES.md);
-its earlier clean scan does not describe its current vulnerability status.
+Recommended moving stable image: **`ghcr.io/thestateofwhere/zevyrn:latest`**, Linux/amd64.
+Current stable version: **1.2.4**, also available as the immutable version tag
+`ghcr.io/thestateofwhere/zevyrn:1.2.4`.
+Source commit: `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
+Immutable OCI index: `sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76`.
+Security results in [release notes](RELEASE-NOTES.md) are dated observations,
+not a guarantee against future findings.
 The repository and image are public; running instances must remain private/internal.
 Use the registry digest for immutable selection; do not substitute a local image ID.
 
 Requirements: maintained Docker Engine 28+ or Docker Desktop using Linux
 containers, and Docker Compose v2 or newer supporting `--wait` and `--wait-timeout`.
 No host Node/npm, source checkout, database or persistent app volume is needed.
-After publication, download [`compose.ghcr.yaml`](compose.ghcr.yaml)
-from the v1.2.4 tag into a new directory. It contains only the `zevyrn` app
-service, no build directive, Docker
-socket, host bind mounts or external networks. Commands use a POSIX shell.
-Use your existing Docker access method; do not change daemon permissions.
+For a new installation, save the current
+[`compose.ghcr.yaml`](https://raw.githubusercontent.com/TheStateOfWhere/zevyrn-password-generator/main/compose.ghcr.yaml)
+as `compose.yaml` in a dedicated deployment directory outside the source checkout.
+Historical tagged examples keep their original version defaults. This file has
+only the `zevyrn` application service, with no build directive, Docker socket,
+host bind mounts or external networks. Use your existing Docker access method;
+do not change daemon permissions. Commands use a POSIX shell (PowerShell: use
+`curl.exe`):
 
 ```sh
-docker compose -p zevyrn -f compose.ghcr.yaml config
-docker compose -p zevyrn -f compose.ghcr.yaml pull zevyrn
-docker compose -p zevyrn -f compose.ghcr.yaml up -d --no-build --pull never --wait --wait-timeout 120 zevyrn
-docker compose -p zevyrn -f compose.ghcr.yaml ps
+mkdir zevyrn
+cd zevyrn
+curl --fail --location https://raw.githubusercontent.com/TheStateOfWhere/zevyrn-password-generator/main/compose.ghcr.yaml --output compose.yaml
+docker compose config
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+Wait for `healthy` (repeat `docker compose ps` during startup), then run:
+
+```sh
 curl --fail http://127.0.0.1:18080/healthz
 ```
 
@@ -74,20 +89,21 @@ Optional `.env` entries (the app requires no environment configuration):
 
 ```dotenv
 ZEVYRN_PORT=18080
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:latest
 ```
 
-Use an explicit version rather than `latest`. For immutable selection, use this
-alternative `.env` value after replacing the placeholder with the published
-v1.2.4 index digest from release notes. Do not use a PR artifact digest:
+Leave the image override unset or choose `latest` to follow approved stable
+releases after explicit pull/up commands. To stay on one version, use
+`ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4`. For exact version-plus-digest
+pinning, use this alternative `.env` value. Do not use a PR artifact digest:
 
 ```dotenv
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4@sha256:<PUBLISHED_V1_2_4_INDEX_DIGEST>
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4@sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76
 ```
 
 Shell variables override `.env`; keep the same settings for every command.
-After public publication, the image can be pulled anonymously. Registry access is needed for
-the initial pull and updates.
+The published image can be pulled anonymously; no registry login is required.
+Registry access is needed for the initial pull and updates.
 
 ### Access from other internal devices
 
@@ -132,17 +148,45 @@ certificate, not overlays on `compose.ghcr.yaml`, and build separate local image
 
 ### Updating a prebuilt installation
 
-Read the new release notes, then set `ZEVYRN_IMAGE` in your `.env` to the desired
-published version or digest. Preserve the same project, file and port settings:
+Read the new release notes. For `latest` installations, no version edit is
+needed for each stable release. Existing `.env` or shell version/digest pins
+remain effective: switching from a pin to `latest` is an explicit one-time
+operator choice: change the existing image selection to
+`ghcr.io/thestateofwhere/zevyrn:latest`, preserving all other settings. Do not
+replace existing files or rename projects/services; retain environment files,
+ports, networks, TLS paths and original Compose options. Shell overrides take
+precedence over `.env`. Version/digest-pinned installations deliberately stay pinned
+until their operator changes the selection.
+
+For a new prebuilt-only installation in an empty directory, you can save the
+current published-image Compose example as `compose.yaml` and use standard
+commands (do not rename files or change project names for an existing install):
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+Pulling an image alone does not recreate a running container. `docker compose up -d`
+applies the changed image or configuration. `latest` is a moving stable-release
+alias, not a background updater. These are manual operations. Keep the
+private/internal network boundary and verify health after updating. GitHub
+Release Latest does not create or move the Docker `latest` tag. If you keep the
+filename `compose.ghcr.yaml`, preserve the same project/file/port settings:
 
 ```sh
 docker compose -p zevyrn -f compose.ghcr.yaml config
 docker compose -p zevyrn -f compose.ghcr.yaml pull zevyrn
 docker compose -p zevyrn -f compose.ghcr.yaml up -d --no-build --pull never --no-deps --wait --wait-timeout 120 zevyrn
+docker compose -p zevyrn -f compose.ghcr.yaml ps
 curl --fail http://127.0.0.1:18080/healthz
 ```
 
-Use your configured port and test the HTTPS route if present. No automatic
+For either filename, wait for `healthy` and check `/healthz` using your configured
+port; test the internal HTTPS route if present. Later diagnostic examples show
+`-p zevyrn -f compose.ghcr.yaml`; for a new-install `compose.yaml`, use
+`-f compose.yaml` instead. Always retain any existing project override. No automatic
 updater is enabled. For an existing legacy installation preserve its project,
 service and settings; change only its reviewed app image reference. See
 [existing installations](#existing-installations). To remove this installation
@@ -164,12 +208,67 @@ OS clipboard history. Browsers/extensions and the OS remain trust dependencies.
 
 ## Optional source-build installation
 
-The remaining sections describe developer build examples. Build from source as
-shown in [README.md](README.md); `compose.zevyrn*.yaml` uses the local
-`zevyrn:1.2.4-local` image, not GHCR. It needs Git and Buildx, with registry,
-npm and Alpine access for the first build. A new build does not inherit the
-retained release image's qualification. The standalone default needs no
-environment file. For remote browsers, choose an HTTPS alternative below.
+The prebuilt image above remains the recommended installation. For a **new
+source-build installation**, use the complete standalone procedure below. For
+an existing installation, use [Updates](#updates) and retain its original files,
+project, service, environment, port and proxy settings instead of creating
+another deployment.
+
+Use the supported Linux/amd64 Docker environment described in
+[Platforms and prerequisites](#platforms-and-prerequisites), plus Git and Docker
+Buildx. The first build needs access to container registries, npm and Alpine
+repositories. Node/npm and the application tests run inside the builder; no
+host Node, npm or Python installation is needed. Use your existing Docker access
+method without changing daemon permissions.
+
+Start in a directory where you can create a new source checkout. These commands
+use a POSIX shell; in PowerShell use `curl.exe` for the HTTP check. Clone the
+canonical repository, enter that checkout and select the exact reviewed source:
+
+```sh
+git clone https://github.com/TheStateOfWhere/zevyrn-password-generator.git
+cd zevyrn-password-generator
+git checkout --detach 5e3be4f825dc3afea89bf69fe84faa8169e6a13d
+```
+
+This example selects the reviewed November 30, 2026 source with the portable-build
+correction and application version 1.2.4. It is a later source snapshot than the
+published v1.2.4 image's source `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
+For another version, deliberately select an approved tag or full reviewed commit
+containing the portable-build correction; do not assume older tags contain it.
+
+The standalone `compose.zevyrn.yaml` builds the local `zevyrn:1.2.4-local` image
+from this checkout; it does not pull the GHCR application image or use
+`ZEVYRN_IMAGE`. It needs no environment file with its defaults. If needed, set
+`ZEVYRN_PORT` in your own `.env` to an available host port; it defaults to 18080
+and remains loopback-only. Preserve shell overrides and existing `KEYSMITH_*`
+fallbacks as described in [Variable precedence](#variable-precedence).
+
+Run the supported source-build example alone, from the checkout directory:
+
+```sh
+docker compose -p zevyrn -f compose.zevyrn.yaml config
+docker compose -p zevyrn -f compose.zevyrn.yaml build zevyrn
+docker compose -p zevyrn -f compose.zevyrn.yaml up -d --no-build --pull never --wait --wait-timeout 120
+docker compose -p zevyrn -f compose.zevyrn.yaml ps
+curl --fail http://127.0.0.1:18080/healthz
+```
+
+The build runs the existing tests and compiler-integrity checks; do not bypass
+them. The startup command waits for health. Expect a healthy container and
+HTTP 200 with `ok`, then open `http://localhost:18080` on the Docker host. If you
+selected another host port, use it for both the health request and browser URL.
+Check Generate, Copy, settings and themes in your browser. Keep the same project,
+file and environment options for later status checks and updates. Do not run a
+second installation on ports already used by an existing deployment.
+
+This standalone example publishes `127.0.0.1:18080` to container port 8080;
+the container is nonroot with its existing read-only filesystem, network,
+capability restrictions and health check. For access from other internal devices,
+use the [internal proxy guidance](#optional-reverse-proxy) or a complete
+[Traefik](#traefik) or [Caddy](#caddy) source-build alternative with your existing
+certificates. Do not combine those files with the standalone example or expose
+the deployment directly to the public Internet.
 
 Select a reference containing the portable-build correction; historical tags
 remain unchanged. The exact LF bytes of `package.json`, `package-lock.json` and
@@ -180,8 +279,10 @@ qualification archives are not build prerequisites. Manually converted CRLF
 or altered files fail closed.
 
 This contract is distinct from reproducing the old qualified CRLF artifact.
-Development tests alone do not qualify a newly built image. The prepared v1.2.4
-source requires its own release qualification and protected publication under
+Development tests alone do not qualify a newly built image. A local source build
+is a different artifact from the published image and does not inherit its
+qualification. Publishing a new image requires its own release qualification
+and protected publication under
 [SECURITY.md](SECURITY.md#published-release-qualification).
 
 ## Choose a hostname and client trust
@@ -344,7 +445,7 @@ curl --fail http://127.0.0.1:18080/healthz
 ```
 
 - **Image cannot be pulled:** confirm publication/public visibility, exact name,
-  version and architecture. The v1.2.4 image is unavailable until publication completes.
+  version and architecture against the published identities in release notes.
 - **Port already allocated:** choose another `ZEVYRN_PORT`, run `config` again,
   and use that port in your browser/health request. Do not stop unrelated apps.
 - **Exited/restarting:** inspect the exit code, `OOMKilled`, error and bounded

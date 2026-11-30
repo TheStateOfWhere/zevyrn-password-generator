@@ -7,6 +7,46 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement.
 
+## GitHub Release metadata after successful publication
+
+As of November 30, 2026, v1.2.3/v1.2.4 Docker images and source tags exist, but
+their GitHub Release entries have not been created. GitHub Releases Latest is
+still v1.2.2. Backfilling those metadata entries requires separate owner
+authorization; it does not require another image publication or qualification.
+The v1.2.3 entry must retain its historical anonymous Engine pull as deferred,
+not passed; metadata synchronization must not manufacture a release to clear it.
+
+The maintained workflows publish container images and retained evidence; they
+do not create GitHub Release entries. For future releases, after successful
+protected publication and anonymous consumer verification, an authorized maintainer creates the GitHub
+Release using the existing exact source tag. Verify its commit and public image
+digest, use reviewed version-specific notes, and mark the newest stable version
+Latest. Do not create or move tags, attach Actions artifacts as new release assets,
+or rerun publication for this metadata step. A metadata failure does not undo
+successful image publication; correct only the missing metadata after review.
+
+For the standard CLI, use `gh release create` with `--verify-tag`, `--notes-file`
+and explicit `--latest` (or `--latest=false` when backfilling an older release),
+without asset arguments. This needs separate authorization and does not replace
+the protected publication approval. Confirm the resulting notes, tag and Latest
+designation, then synchronize README, installation and release-note status.
+GitHub Latest is not the Docker `latest` tag. The protected publisher separately
+maintains the Docker alias only for the newest approved stable release, using
+the exact qualified digest under the shared publication lane. Version tags stay
+immutable. Older/recovery releases cannot downgrade latest. Review version and
+alias outcomes separately; partial failures require owner-reviewed recovery,
+never an automatic rerun or version overwrite. The initial v1.2.4 latest bootstrap
+completed successfully in run 46497591487, attempt 1, on November 30, 2026.
+Actual owner approval, fresh post-approval checks, exact-digest latest publication,
+anonymous Engine version/digest/latest pulls and strict artifact authentication
+passed. Both temporary main policies 68831596 and 68936719 are absent; the four
+original exact version-tag allowances and owner protections were restored.
+Infrastructure improvement and Docker latest bootstrap are CLOSED. No new
+workflow, renewed historical promotion or further bootstrap execution is implied.
+Future ordinary-release latest advancement remains unexercised; bootstrap
+consumer acceptance did not include container startup/health or an implicit
+untagged pull. All six existing deferred requirements remain unchanged.
+
 ## Milestone 2B engineering acceptance — complete
 
 Accepted main `52ed2054bfe0618ec7c76ba3e541638300feaceb` has tree
@@ -85,8 +125,10 @@ The expected stable release version comes from the exact reviewed source's
 package.json, not dispatch inputs, environment variables, artifacts or registry
 tags. It must be canonical major.minor.patch without leading zeros, prerelease
 or build metadata. The lockfile's two project versions, Docker version label,
-visible UI version, standalone local Compose image and public Compose default
-must agree. Missing, duplicate/ambiguous or inconsistent metadata fails closed.
+visible UI version and standalone local Compose image must agree. The public
+Compose default may select that exact version or the literal moving `latest`
+channel; it never supplies source-version authority. Missing, duplicate/ambiguous
+or inconsistent metadata fails closed.
 A future version update remains a reviewed source change, including compiler
 catalog package/lock hashes and its verifier hash anchor; compiler payload
 integrity requirements remain unchanged. No workflow activation edit is needed.
