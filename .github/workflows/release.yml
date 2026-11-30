@@ -9,7 +9,7 @@ on:
         required: true
         default: verify
         type: choice
-        options: [verify, release]
+        options: [verify, release, bootstrap-latest]
       quality_run_id:
         description: Exact successful main quality run; no automatic substitution
         required: true
@@ -21,8 +21,8 @@ env:
   LIVE_PUBLICATION_ENABLED: 'true'
   RELEASE_OPERATION: ${{ inputs.operation || 'release' }}
 concurrency:
-  # Share the existing maintenance publisher's version lane during migration.
-  group: zevyrn-ghcr-${{ github.ref_name }}-publication
+  # Hold one lane through anonymous verification; registry ordering is checked too.
+  group: zevyrn-ghcr-stable-publication
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +34,7 @@ jobs:
       actions: read
     outputs:
       publish: ${{ steps.select.outputs.publish }}
+      bootstrap: ${{ steps.select.outputs.bootstrap }}
       version: ${{ steps.select.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +49,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
-        run: node scripts/release-integrity.mjs combined-resolve selection.json
+        run: |
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-resolve selection.json
+          else
+            node scripts/release-integrity.mjs combined-resolve selection.json
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-selection-${{ github.run_id }}-${{ github.run_attempt }}
@@ -86,6 +92,7 @@ jobs:
           name: release-selection-${{ github.run_id }}-${{ github.run_attempt }}
           path: selection
       - name: Independently re-resolve selection and authenticate upstream archives
+        if: ${{ inputs.operation != 'bootstrap-latest' }}
         env:
           GH_TOKEN: ${{ github.token }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
@@ -96,15 +103,28 @@ jobs:
           cmp selection/selection.json current-selection.json
           node scripts/release-integrity.mjs combined-fetch current-selection.json qualified
       - name: Load exact retained images for scanning without building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends skopeo
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-resolve current-selection.json
+            cmp selection/selection.json current-selection.json
+            mkdir -p qualified/runtime
+            cp current-selection.json qualified/selection.json
+            printf '{"auths":{}}\n' > "$RUNNER_TEMP/anonymous-registry.json"
+            skopeo copy --all --preserve-digests --authfile "$RUNNER_TEMP/anonymous-registry.json" "docker://$(node scripts/release-integrity.mjs bootstrap-reference)" oci-archive:qualified/runtime/archive.oci.tar
+            node scripts/release-integrity.mjs bootstrap-prepare qualified
+          else
+            skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/builder/builder.oci.tar docker-daemon:zevyrn-release-builder:scan
+            docker save -o "$RUNNER_TEMP/builder-scan.tar" "$(jq -r .configDigest qualified/builder/builder-identity.json)"
+          fi
           skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/runtime/archive.oci.tar docker-daemon:zevyrn-release-runtime:scan
-          skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/builder/builder.oci.tar docker-daemon:zevyrn-release-builder:scan
           node scripts/release-integrity.mjs prepare-scan qualified/runtime/identity.json "$RUNNER_TEMP/runtime-scan.tar" qualified/release-scan-identity.json
-          docker save -o "$RUNNER_TEMP/builder-scan.tar" "$(jq -r .configDigest qualified/builder/builder-identity.json)"
       - name: Verified scanner and fresh database
         id: scanner
         shell: bash
@@ -128,7 +148,7 @@ jobs:
           node scripts/ci-security.mjs report runtime "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json
       - name: Fresh builder vulnerability and file/configuration secret scan
         id: builder_scan
-        if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.scanner.outcome == 'success' && inputs.operation != 'bootstrap-latest' }}
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
         run: |
@@ -139,14 +159,23 @@ jobs:
         if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
         run: |
           test '${{ steps.runtime_scan.outcome }}' = success
-          test '${{ steps.builder_scan.outcome }}' = success
-          node scripts/ci-security.mjs trivy "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json "$RUNNER_TEMP/builder-raw.json" qualified/builder-scan.json
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import assert from "node:assert/strict";const r=JSON.parse(readFileSync("qualified/runtime-scan.json"));assert(r.blocked===false&&r.blockingVulnerabilities===0&&r.secrets===0);'
+          else
+            test '${{ steps.builder_scan.outcome }}' = success
+            node scripts/ci-security.mjs trivy "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json "$RUNNER_TEMP/builder-raw.json" qualified/builder-scan.json
+          fi
       - name: Sanitized security summary
         if: always()
         env:
           SECURITY_STAGES: >-
             {"scanner":"${{ steps.scanner.outcome }}","runtimeScan":"${{ steps.runtime_scan.outcome }}","builderScan":"${{ steps.builder_scan.outcome }}","security":"${{ steps.security.outcome }}"}
-        run: node scripts/ci-security.mjs summary qualified "$SECURITY_STAGES"
+        run: |
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-summary qualified "$SECURITY_STAGES"
+          else
+            node scripts/ci-security.mjs summary qualified "$SECURITY_STAGES"
+          fi
       - name: Preserve sanitized diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,7 +193,13 @@ jobs:
         id: seal
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-integrity.mjs combined-seal qualified
+          QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
+        run: |
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-seal qualified
+          else
+            node scripts/release-integrity.mjs combined-seal qualified
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: packet
         with:
@@ -177,7 +212,7 @@ jobs:
     needs: [resolve, qualify]
     # Only the exact version tag and successful release-purpose qualification may enter.
     # Verification dispatch can never enter this protected environment.
-    if: ${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) }}
+    if: ${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && ((github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release'))) || (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.operation == 'bootstrap-latest' && needs.resolve.outputs.bootstrap == 'true' && needs.resolve.outputs.publish == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: zevyrn-ghcr-publication
@@ -187,6 +222,12 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/thestateofwhere/zevyrn
+    outputs:
+      source: ${{ steps.promotion.outputs.source }}
+      latest_index: ${{ steps.promotion.outputs.latest_index }}
+      latest_config: ${{ steps.promotion.outputs.latest_config }}
+      latest_source: ${{ steps.promotion.outputs.latest_source }}
+      latest_version: ${{ steps.promotion.outputs.latest_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,43 +243,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.qualify.outputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ needs.qualify.outputs.artifact_digest }}
-        run: node scripts/release-integrity.mjs combined-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
+        run: |
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          else
+            node scripts/release-integrity.mjs combined-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          fi
       - name: Publish immutable qualified graph
         id: promotion
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_INDEX: ${{ needs.qualify.outputs.index_digest }}
+          QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends skopeo
           # Recheck immediately before registry access, including time spent installing tools.
-          node scripts/release-integrity.mjs combined-revalidate qualified
-          image_version="$(node scripts/release-integrity.mjs source-version)"
+          # publish-stable repeats combined-revalidate (or fixed-target bootstrap
+          # revalidation) immediately before writes, after registry-state reads.
+          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
+            node scripts/release-integrity.mjs bootstrap-revalidate qualified
+          else
+            node scripts/release-integrity.mjs combined-revalidate qualified
+          fi
           umask 077
           auth="$RUNNER_TEMP/release-registry-auth.json"
           trap 'rm -f "$auth"' EXIT
           printf '%s' "$GH_TOKEN" | skopeo login --authfile "$auth" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          skopeo list-tags --authfile "$auth" "docker://$IMAGE" > "$RUNNER_TEMP/tags.json"
-          node scripts/release-integrity.mjs tags "$RUNNER_TEMP/tags.json"
-          skopeo inspect --raw oci-archive:qualified/runtime/archive.oci.tar > "$RUNNER_TEMP/index.json"
-          printf '%s  %s\n' "${EXPECTED_INDEX#sha256:}" "$RUNNER_TEMP/index.json" | sha256sum --check --strict
-          skopeo copy --all --preserve-digests --authfile "$auth" --digestfile qualified/published-digest.txt oci-archive:qualified/runtime/archive.oci.tar "docker://$IMAGE:$image_version"
-          test "$(cat qualified/published-digest.txt)" = "$EXPECTED_INDEX"
+          node scripts/release-integrity.mjs publish-stable qualified "$auth"
           printf 'Publication completed. Anonymous consumer verification is reported separately.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Report publication outcome separately
         if: always()
         env:
           PUBLICATION_RESULT: ${{ steps.promotion.outcome }}
         run: printf 'Publication stage outcome=%s. Retain any published digest even if later verification fails; no automatic republish.\n' "$PUBLICATION_RESULT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage flat publication evidence outside the sealed packet
+        if: always()
+        run: node scripts/release-integrity.mjs stage-publication qualified publication-evidence
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-publication-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            qualified/release.json
-            qualified/published-digest.txt
+          path: publication-evidence/
           if-no-files-found: warn
           retention-days: 14
 
@@ -251,6 +300,12 @@ jobs:
       IMAGE: ghcr.io/thestateofwhere/zevyrn
       EXPECTED_INDEX: ${{ needs.qualify.outputs.index_digest }}
       EXPECTED_CONFIG: ${{ needs.qualify.outputs.config_digest }}
+      EXPECTED_SOURCE: ${{ needs.publish.outputs.source }}
+      EXPECTED_LATEST: ${{ needs.publish.outputs.latest_index }}
+      LATEST_CONFIG: ${{ needs.publish.outputs.latest_config }}
+      LATEST_SOURCE: ${{ needs.publish.outputs.latest_source }}
+      LATEST_VERSION: ${{ needs.publish.outputs.latest_version }}
+      IMAGE_VERSION: ${{ needs.qualify.outputs.version }}
     steps:
       - name: Actual anonymous Docker Engine pulls on a separate runner
         id: pulls
@@ -262,7 +317,7 @@ jobs:
           printf '{}\n' > "$DOCKER_CONFIG/config.json"
           unset DOCKER_AUTH_CONFIG REGISTRY_AUTH_FILE GH_TOKEN GITHUB_TOKEN
           docker version > evidence/docker-version.txt
-          image_version="${GITHUB_REF_NAME#v}"
+          image_version="$IMAGE_VERSION"
           printf 'docker pull --platform linux/amd64 %s:%s\ndocker pull --platform linux/amd64 %s@%s\n' "$IMAGE" "$image_version" "$IMAGE" "$EXPECTED_INDEX" > evidence/commands.txt
           tag_status=0
           docker pull --platform linux/amd64 "$IMAGE:$image_version" > evidence/tag-pull.txt 2>&1 || tag_status=$?
@@ -274,8 +329,18 @@ jobs:
           docker image inspect "$IMAGE:$image_version" > evidence/tag-image.json
           docker image inspect "$IMAGE@$EXPECTED_INDEX" > evidence/digest-image.json
           for file in evidence/tag-image.json evidence/digest-image.json; do
-            jq --exit-status --arg config "$EXPECTED_CONFIG" --arg index "$IMAGE@$EXPECTED_INDEX" --arg source "$GITHUB_SHA" --arg version "$image_version" 'length == 1 and .[0].Id == $config and .[0].Os == "linux" and .[0].Architecture == "amd64" and (.[0].RepoDigests | index($index)) != null and .[0].Config.Labels["org.opencontainers.image.version"] == $version and .[0].Config.Labels["org.opencontainers.image.revision"] == $source and .[0].Config.Labels["org.opencontainers.image.source"] == "https://github.com/TheStateOfWhere/zevyrn-password-generator"' "$file"
+            jq --exit-status --arg config "$EXPECTED_CONFIG" --arg index "$IMAGE@$EXPECTED_INDEX" --arg source "$EXPECTED_SOURCE" --arg version "$image_version" 'length == 1 and .[0].Id == $config and .[0].Os == "linux" and .[0].Architecture == "amd64" and (.[0].RepoDigests | index($index)) != null and .[0].Config.Labels["org.opencontainers.image.version"] == $version and .[0].Config.Labels["org.opencontainers.image.revision"] == $source and .[0].Config.Labels["org.opencontainers.image.source"] == "https://github.com/TheStateOfWhere/zevyrn-password-generator"' "$file"
           done
+          printf 'docker pull --platform linux/amd64 %s:latest\n' "$IMAGE" >> evidence/commands.txt
+          latest_status=0
+          docker pull --platform linux/amd64 "$IMAGE:latest" > evidence/latest-pull.txt 2>&1 || latest_status=$?
+          printf '{"latestExitCode":%s}\n' "$latest_status" > evidence/latest-exit-code.json
+          test "$latest_status" = 0
+          docker image inspect "$IMAGE:latest" > evidence/latest-image.json
+          jq --exit-status --arg config "$LATEST_CONFIG" --arg index "$IMAGE@$EXPECTED_LATEST" --arg source "$LATEST_SOURCE" --arg version "$LATEST_VERSION" 'length == 1 and .[0].Id == $config and .[0].Os == "linux" and .[0].Architecture == "amd64" and (.[0].RepoDigests | index($index)) != null and .[0].Config.Labels["org.opencontainers.image.version"] == $version and .[0].Config.Labels["org.opencontainers.image.revision"] == $source and .[0].Config.Labels["org.opencontainers.image.source"] == "https://github.com/TheStateOfWhere/zevyrn-password-generator"' evidence/latest-image.json
+          if [ "$EXPECTED_LATEST" = "$EXPECTED_INDEX" ]; then
+            jq --exit-status --arg config "$EXPECTED_CONFIG" '.[0].Id == $config' evidence/latest-image.json
+          fi
           printf 'Anonymous tag and digest Docker pulls passed.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Report consumer verification outcome separately
         if: always()
