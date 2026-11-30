@@ -303,6 +303,54 @@ Do not change current protected-environment rules or immutable releases merely
 to make a historical workflow runnable. Git history supplies the original bytes;
 no duplicate workflow, backup tag or archival YAML copy is needed.
 
+### Historical controller and preparer retirement — Phase 4C
+
+Current releases use only the maintained quality/security and combined-release
+workflows. Standard Docker/Compose distribution and the private/internal-network
+deployment boundary are unchanged. The isolated historical controller under
+`scripts/release-controller/`, `scripts/prepare-qualified-source.py` and its
+companion Python test are retired; their launcher, preparation and replay entry
+points are no longer present in current source after integration. No replacement
+controller, compatibility wrapper or additional workflow is introduced.
+
+The controller had externally authenticated execution profiles and empty approval
+lists. Its helpers, schemas, source catalog and nested tests formed one historical
+unit. The preparer reproduced original v1.2.1 qualified payload bytes through an
+independently authenticated bootstrap; ordinary application/Docker builds did not
+use it. Known internal consumers were its own helper/catalog/tests and archival
+documentation. No required maintained workflow or package-script consumer was
+identified. Repository searches cannot establish absence of external launchers
+or frozen-evidence replay consumers; retirement accepts that residual uncertainty.
+
+Restoration requires separate authorization and the exact paths, modes and blobs
+from commit `43d8ecede734e43fbbe896beed474046c563296d`, tree
+`1f2b502f2281be42653801538bb92fcd1ae0921c`. The retained external retirement
+inventory records every deleted baseline blob. Follow the
+[historical preparation and restoration guide](qualified-source-preparation.md)
+on a reviewed feature branch, coordinate both documents and retirement tests,
+and use normal protected-main PR validation. Original external bootstrap,
+interpreter/dependencies, execution profiles, tools, sealed qualified bytes and
+evidence must be independently authenticated where applicable. Recoverable Git
+source does not demonstrate executable environment restoration or grant approval.
+
+The original 17-file Git LF versus qualified CRLF mapping remains documented.
+Historical JavaScript evidence validators/fixtures and active security/compiler
+contracts remain intact, including exact source-tag and artifact identities,
+builder dispositions, owner publication approval, post-approval revalidation,
+24-hour evidence validity, one-hour promotion database freshness, immutable
+publication and anonymous consumer verification. Historical evidence, source
+tags and published images are preserved. The two previously retired workflow
+restoration identities above remain unchanged; restoring tooling does not restore
+those dispatch endpoints or authorize publication, registry writes or deployment.
+
+No historical controller tests, release replay or environment recreation is
+required merely to retire unused current-source files. Actual generic protected
+publication remains deferred until the next legitimate separately authorized
+release; it is not a housekeeping blocker. The historical v1.2.3 anonymous Docker
+Engine check remains deferred, not passed. Live main-ruleset enforcement must be
+observed separately through the next legitimate PR, without manufactured failures,
+stale branches, review conversations or prohibited branch operations.
+
 ## Weekly dependency maintenance
 
 [Dependabot configuration](../.github/dependabot.yml) checks root npm dependencies,
