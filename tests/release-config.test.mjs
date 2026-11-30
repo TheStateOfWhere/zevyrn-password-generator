@@ -155,6 +155,56 @@ test('retired release entry points are absent and active manual recovery contrac
   assert.equal(packet.with.name,'release-qualified-${{ github.run_id }}-${{ github.run_attempt }}');
 });
 
+async function assertHistoricalToolingRetired(root) {
+  for(const path of ['scripts/release-controller','scripts/prepare-qualified-source.py','tests/test_qualified_source_preparation.py'])
+    assert(!existsSync(join(root,path)),'Retired historical tooling remains: '+path);
+  const pkg=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+  const scripts=(await readdir(join(root,'scripts'))).filter(name=>name.endsWith('.mjs')).map(name=>'scripts/'+name);
+  const active=[['package scripts',JSON.stringify(pkg.scripts)],...await Promise.all([
+    '.github/workflows/quality-security.yml','.github/workflows/release.yml','Dockerfile',...scripts
+  ].map(async path=>[path,await readFile(join(root,path),'utf8')]))];
+  for(const [path,text] of active)
+    assert(!/release-controller|prepare-qualified-source|test_qualified_source_preparation/.test(text),'Active '+path+' references retired historical tooling');
+}
+
+test('historical controller and preparer are retired while archival authority and restoration contracts remain available',sourceCheckoutOnly,async()=>{
+  await assertHistoricalToolingRetired(fileURLToPath(new URL('../',import.meta.url)));
+  const guide=await read('docs/qualified-source-preparation.md'),release=await read('docs/RELEASING.md');
+  for(const text of [guide,release]){
+    for(const anchor of ['43d8ecede734e43fbbe896beed474046c563296d','1f2b502f2281be42653801538bb92fcd1ae0921c','separate authorization','private/internal-network','external','restor'])assert(text.includes(anchor),anchor);
+  }
+  const mappings=['SECURITY.md','package-lock.json','package.json','public/styles.css','public/theme.js','scripts/ci-security.mjs','scripts/compiler-integrity.json','scripts/verify-compiler.mjs','tests/advanced.test.mjs','tests/approved-theme-tokens.json','tests/browser-focus-copy.mjs','tests/browser-profiles.mjs','tests/browser-themes.mjs','tests/browser-ui-corrections.mjs','tests/ci-security.test.mjs','tests/release-config.test.mjs','tests/theme.test.mjs'];
+  assert.deepEqual([...guide.matchAll(/^\| `([^`]+)` \| (?:Yes|No) \|$/gm)].map(match=>match[1]),mappings);
+  for(const contract of ['EXTERNAL_BOOTSTRAP_REQUIRED','97-file','100-file','CRLF','qualification-dk02-20261019-02/source/','QUALIFIED_PREPARATION_TEST_TEMPLATE'])assert(guide.includes(contract),contract);
+});
+
+test('historical tooling retirement rejects reintroduced entries, active consumers and missing required resources',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'zevyrn-retirement-'));
+  try{
+    for(const directory of ['scripts','tests','.github/workflows'])await mkdir(join(root,directory),{recursive:true});
+    const initial={'package.json':JSON.stringify({scripts:{build:'node scripts/active.mjs'}}),'Dockerfile':'FROM scratch\n','.github/workflows/quality-security.yml':'name: quality\n','.github/workflows/release.yml':'name: release\n','scripts/active.mjs':'export const active=true;\n'};
+    for(const [path,text] of Object.entries(initial))await writeFile(join(root,path),text);
+    await assertHistoricalToolingRetired(root);
+    for(const path of ['scripts/release-controller','scripts/prepare-qualified-source.py','tests/test_qualified_source_preparation.py']){
+      if(path==='scripts/release-controller')await mkdir(join(root,path));else await writeFile(join(root,path),'retired entry fixture\n');
+      await assert.rejects(()=>assertHistoricalToolingRetired(root),error=>error instanceof assert.AssertionError&&error.message.includes('Retired historical tooling remains: '+path));
+      await rm(join(root,path),{recursive:true});
+    }
+    for(const [path,text] of [['.github/workflows/quality-security.yml','run: python scripts/release-controller/workflow.py\n'],['.github/workflows/release.yml','run: python scripts/prepare-qualified-source.py\n'],['package.json',JSON.stringify({scripts:{build:'python scripts/prepare-qualified-source.py'}})],['scripts/active.mjs',"import './release-controller/helper.mjs';\n"]]){
+      await writeFile(join(root,path),text);
+      const label=path==='package.json'?'package scripts':path;
+      await assert.rejects(()=>assertHistoricalToolingRetired(root),error=>error instanceof assert.AssertionError&&error.message.includes('Active '+label+' references retired historical tooling'));
+      await writeFile(join(root,path),initial[path]);
+    }
+    for(const path of ['package.json','.github/workflows/quality-security.yml','.github/workflows/release.yml','Dockerfile']){
+      await rm(join(root,path));
+      await assert.rejects(()=>assertHistoricalToolingRetired(root),error=>error.code==='ENOENT'&&error.path===join(root,path));
+      await writeFile(join(root,path),initial[path]);
+    }
+    await assertHistoricalToolingRetired(root);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
 test('combined release isolates manual verification and requires exact source-version publication', sourceCheckoutOnly,async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const w=yaml.parse(await read('.github/workflows/release.yml'));

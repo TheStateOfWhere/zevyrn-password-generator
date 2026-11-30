@@ -1,4 +1,10 @@
-# Qualified source-byte preparation
+# Historical qualified source-byte preparation and restoration
+
+The controller and preparer are retired from current source. Current development
+and distribution use the two maintained GitHub workflows and standard Docker and
+Compose deployment described in [RELEASING.md](RELEASING.md). The supported
+private/internal-network deployment boundary is unchanged. This archival guide
+describes the original contracts, not an available current preparation command.
 
 This document concerns reproduction of the **historical qualified artifact**.
 Ordinary development and Docker source builds use exact canonical Git LF
@@ -12,11 +18,14 @@ qualification used CRLF bytes for the 17 files below. Logical newline equivalenc
 does not establish byte identity. A Git archive alone is therefore insufficient
 as the input to frozen-source tests or reproduction of qualified static assets.
 
-`scripts/prepare-qualified-source.py` prepares a **new**, separate validation
-view. It copies the exact authenticated original payload for every mapped file;
+At restoration commit `43d8ecede734e43fbbe896beed474046c563296d`,
+`scripts/prepare-qualified-source.py` provided a **new**, separate validation
+view. It copied the exact authenticated original payload for every mapped file;
 it does not normalize, reformat, regenerate or overwrite repository files.
 Every other source file is copied unchanged from the authenticated Git export.
-The existing controller and its source catalog remain unchanged.
+Its controller, companion tests and source catalog remain recoverable from that
+commit; they are no longer current-source entry points. The authority and output
+contracts below apply to those original historical bytes.
 
 ## Authority and execution
 
@@ -57,7 +66,7 @@ are covered by both the original manifest and the provenance record.
 Each qualified payload is the member
 `qualification-dk02-20261019-02/source/<path>` in the original bundle.
 
-| Repository-relative path | Existing CI preparation |
+| Repository-relative path | Historical CI preparation |
 | --- | --- |
 | `SECURITY.md` | No |
 | `package-lock.json` | Yes |
@@ -108,12 +117,59 @@ builder security gates, readiness and settlement checks still apply. Installing
 this helper does not activate a controller or make its receipt automatically
 eligible for qualification.
 
-## Focused tests
+## Historical focused tests
 
-Run the standalone Python test file with `-I -S -B`, supplying the external
-empty-pin bootstrap template through `QUALIFIED_PREPARATION_TEST_TEMPLATE`.
+The standalone Python tests used `-I -S -B`, supplying the external empty-pin
+bootstrap template through `QUALIFIED_PREPARATION_TEST_TEMPLATE`.
 That variable is consumed only by the test harness. Synthetic test copies alone
 receive pins. The tests execute the real bootstrap and preparer in subprocesses,
 without network, Docker, release operations or production approvals. The real
 17-file reconstruction, frozen-source regression and generated-asset comparison
 are recorded separately in the isolated integration evidence.
+
+## Separately authorized restoration
+
+Restoration source: `43d8ecede734e43fbbe896beed474046c563296d`, tree
+`1f2b502f2281be42653801538bb92fcd1ae0921c`. The exact 80 deleted paths, Git
+modes, blobs and SHA-256 identities are retained in the external Phase 4C
+retirement inventory. Git history supplies the original source; no duplicate
+controller tree, backup branch, tag or replacement launcher is needed.
+
+After separate authorization, use a reviewed feature branch and restore only
+the approved original paths:
+
+```bash
+git restore --source=43d8ecede734e43fbbe896beed474046c563296d -- scripts/release-controller scripts/prepare-qualified-source.py tests/test_qualified_source_preparation.py
+```
+
+Verify every restored mode and blob against the retained inventory. Coordinate
+the retirement regressions and both release guides before normal protected-main
+PR integration. Source recoverability is verified; a runnable restored external
+environment has not been demonstrated by this retirement.
+
+The original directory layout, authenticated operator/bootstrap and execution
+profiles, source catalog, sealed payloads and historical evidence remain
+required where applicable. The recorded dependency environment was CPython 3.12
+Windows AMD64; Linux execution needs its own independently authenticated
+interpreter, dependency and platform records. The pinned wheel identities and
+versions remain in the original `controller-requirements.lock` and
+`toolchain-lock.json`; these are historical records, not installation authority.
+Original Node/Edge, PowerShell/clipboard, Docker/Compose/scanner and approved
+host/transport records must also be authenticated for the relevant operation.
+Restoring Git LF bytes alone does not restore the 17 original qualified CRLF
+payloads, external tools, approvals or executable reproducibility.
+
+Known consumers were controller-local helpers/catalog/tests, the preparer test
+and documented external authority/evidence contexts. Current use by unidentified
+external launchers or replay consumers has not been proven absent. Retirement
+accepts that residual uncertainty; those historical entry points are unavailable
+in current source after integration. Do not add compatibility wrappers or infer
+new authority from a catalog, CLI hash, environment variable or restored file.
+
+Active JavaScript historical evidence validators and fixtures, compiler
+integrity, builder dispositions, source/image binding and publication freshness
+contracts remain in the maintained implementation. No historical execution,
+environment recreation or restoration was performed for this retirement.
+Restoration does not authorize publication, registry writes, deployments or
+replaying a historical release. Actual generic protected publication remains
+deferred until the next legitimate separately authorized release.
