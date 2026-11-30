@@ -12,6 +12,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,mkdirSync,renameSync,symlinkSync,cpSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {qualityIdentity,validateQualityArtifact,validateQualityRecord,validateQualitySecurity,validateQualityBrowser,inspectArchive,qualityZip,releaseFreshness,combinedEntry,selectQualityRun,authenticateMainQuality,inspectBuilderGraph,inspectBuilderArchive,verifyBuilderLoaded,builderDiagnostic,validateBuilderBinding,validateCombinedPhase,validateReleaseReceipt,validateVersionCollision,authenticatePackets,combinedSecurity,snapshot} from '../scripts/release-integrity.mjs';
 import {hash,inspectDockerGraph,inspectDockerArchive,validateScanIdentity,validateRuntimeReportIdentity,validateSBOMIdentity,validateCompleteScanEvidence,runtimeScanArgs,sanitizedFailureStages,sanitizedScannerMetadata,sanitizedScanSummary,assetSnapshot,validateRuntimeAssets,verifyRetainedAssets,nginxAssetSHA256,inspectGraph,diagnosticCode,inspectionDiagnostic,sanitizedToolIdentity,qualificationIdentity,validatePacketPurpose,validateConfig,validateRun,validateEvidence,validateTags,validateReleaseRef,validateQuality,verifyLoaded,verifyContainer,repository,repositoryId,suites} from '../scripts/release-integrity.mjs';
@@ -74,6 +75,101 @@ function bootstrapReceiptFixture(){
   return {receipt,context,identity,files,runtime,scan,scanner:evidenceFixture().evidence.scanner};
 }
 const checkBootstrap=(f,promotion=true)=>validateBootstrapReceipt(f.receipt,f.context,f.identity,f.files,f.runtime,f.scan,f.scanner,now,promotion);
+
+// Exercise the complete production seal/revalidation bodies, including the real
+// archive inspector and source/qualification validators. Only external Git/GH
+// reads and the fixed image pins use offline, synthetic fixture authorities.
+// No live credentials, network, compiler-policy override or registry writes.
+async function bootstrapSealFixture({original=false,change=()=>{}}={}){
+  const root=mkdtempSync(join(tmpdir(),'zevyrn-bootstrap-seal-')),scripts=join(root,'scripts'),packet=join(root,'qualified'),archiveRoot=join(root,'oci');
+  mkdirSync(scripts);mkdirSync(join(packet,'runtime'),{recursive:true});mkdirSync(join(archiveRoot,'blobs/sha256'),{recursive:true});
+  const target={...bootstrapTarget()},members=new Map(),store=(bytes,mediaType)=>{
+    bytes=Buffer.isBuffer(bytes)?bytes:Buffer.from(JSON.stringify(bytes));const digest='sha256:'+hash(bytes);
+    members.set('blobs/sha256/'+digest.slice(7),bytes);return {mediaType,digest,size:bytes.length};
+  };
+  const layers=[Buffer.alloc(1024),Buffer.alloc(2048)],c=config();c.config.Labels['org.opencontainers.image.revision']=target.sourceCommit;c.rootfs.diff_ids=layers.map(b=>'sha256:'+hash(b));
+  const descriptor={...store({schemaVersion:2,mediaType:mt,config:store(c,ct),layers:layers.map(b=>store(gzipSync(b),'application/vnd.oci.image.layer.v1.tar+gzip'))},mt),platform:{os:'linux',architecture:'amd64'}};
+  const index={schemaVersion:2,mediaType:it,manifests:[descriptor]};members.set('index.json',Buffer.from(JSON.stringify(index)));members.set('oci-layout',Buffer.from('{"imageLayoutVersion":"1.0.0"}'));
+  Object.assign(target,{indexDigest:'sha256:'+hash(members.get('index.json')),platformDigest:descriptor.digest,configDigest:JSON.parse(members.get('blobs/sha256/'+descriptor.digest.slice(7))).config.digest});
+  for(const [name,bytes]of members)writeFileSync(join(archiveRoot,name),bytes);
+  const archive=join(packet,'runtime/archive.oci.tar'),tar=spawnSync('tar',['-cf',archive,'-C',archiveRoot,...members.keys()],{encoding:'utf8'});assert.equal(tar.status,0,tar.stderr);
+  const identity={...await inspectArchive(archive,target.sourceCommit),sourceTree:'27d9df1e244f5f25ac37ea25d0602af97f65c4c3'};
+  const main=mainReleaseFixture(),selection={...main.check(),sourceCIRun:42,sourceCIAttempt:2},env={...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true',QUALITY_RUN_ID:'42'};
+  const bootstrapRun={id:90,run_attempt:1,workflow_id:72,path:'.github/workflows/release.yml',head_sha:source,head_branch:'main',event:'workflow_dispatch',repository:{id:repositoryId},head_repository:{id:repositoryId},status:'in_progress',conclusion:null,run_started_at:new Date(now-300000).toISOString()};
+  const entry={...bootstrapEntry(env,source,tree,true),workflowId:72,startedAt:bootstrapRun.run_started_at},context={entry,selection,target,historicalPromotionRenewed:false};
+  const api={
+    'branches/main':{commit:{sha:source}},'actions/workflows/release.yml':{id:72,path:'.github/workflows/release.yml',state:'active'},
+    'actions/workflows/quality-security.yml':main.workflow,[`git/commits/${source}`]:main.sourceInfo,
+    [`actions/workflows/quality-security.yml/runs?branch=main&head_sha=${source}&per_page=100&page=1`]:{total_count:1,workflow_runs:[main.run]},
+    'actions/runs/42':main.run,'actions/runs/42/attempts/2/jobs?per_page=100':main.jobs,'actions/runs/42/artifacts?per_page=100':main.artifacts,
+    'actions/runs/90':bootstrapRun,'actions/runs/90/attempts/1/jobs?per_page=100':{total_count:2,jobs:['resolve','qualify'].map(name=>({name,run_id:90,run_attempt:1,status:'completed',conclusion:'success'}))},
+    'actions/runs/45944211344':{id:45944211344,repository:{id:repositoryId},head_repository:{id:repositoryId},head_sha:target.sourceCommit,head_branch:'v1.2.4',run_attempt:1,path:'.github/workflows/release.yml',conclusion:'success'},
+    'actions/runs/45944211344/attempts/1/jobs?per_page=100':{total_count:4,jobs:['resolve','qualify','publish','consumer'].map(name=>({name,run_id:45944211344,run_attempt:1,status:'completed',conclusion:'success'}))}
+  };
+  const runtime={imageID:identity.configDigest,blocked:false,blockingVulnerabilities:0,secrets:0,results:[{type:'alpine',secrets:[],vulnerabilities:[]}]};
+  const scan={...identity,scanArchiveSHA256:'c'.repeat(64),runtimeImageID:identity.configDigest,scanners:['vuln','secret'],imageConfigScanners:['secret']},scanner=evidenceFixture().evidence.scanner;
+  const sourceFiles={...versionFixture(),'scripts/ci-builder-exceptions.json':readFileSync(new URL('../scripts/ci-builder-exceptions.json',import.meta.url),'utf8')};
+  const state={root,packet,identity,context,api,env,runtime,scan,scanner,sourceFiles};change(state);
+  for(const [name,value]of Object.entries({'runtime/identity.json':identity,'selection.json':context,'runtime-scan.json':runtime,'release-scan-identity.json':scan,'scanner-version.json':scanner}))writeFileSync(join(packet,name),JSON.stringify(value));
+  if(state.missingFile)renameSync(join(packet,state.missingFile),join(root,'missing-evidence.json'));
+  if(state.corruptArchive)writeFileSync(archive,'invalid OCI archive');
+  let module=readFileSync(new URL('../scripts/release-integrity.mjs',import.meta.url),'utf8');
+  if(original)module=module.replace("filter(([k])=>k!=='sourceTree')","filter(([k])=>!['sourceCommit','sourceTree'].includes(k))");
+  // Preserve the actual function bodies. Synthetic content-addressed OCI pins
+  // replace only the immutable fixture target, never its source/version scope.
+  module=module.replace(/const bootstrapImage=Object\.freeze\(\{[^\n]+\}\);/,'const bootstrapImage=Object.freeze('+JSON.stringify(target)+');');
+  assert(module.includes('const bootstrapImage=Object.freeze('+JSON.stringify(target)+');'));
+  writeFileSync(join(scripts,'release-integrity.mjs'),module+'\nexport {bootstrapSeal};\n');
+  writeFileSync(join(root,'package.json'),sourceFiles['package.json']);
+  writeFileSync(join(scripts,'ci-builder-exceptions.json'),sourceFiles['scripts/ci-builder-exceptions.json']);
+  writeFileSync(join(scripts,'ci-security.mjs'),`export * from ${JSON.stringify(new URL('../scripts/ci-security.mjs',import.meta.url).href)};\nexport function publishedImage(){return ${JSON.stringify(target)};}\n`);
+  const runner=`import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';import {readFileSync,writeFileSync} from 'node:fs';import assert from 'node:assert/strict';
+const state=JSON.parse(readFileSync(process.argv[1])),real=cp.spawnSync,tooling=${JSON.stringify(source)},target=${JSON.stringify(target)},calls=[];Date.now=()=>${now};Object.assign(process.env,state.env);delete process.env.GH_TOKEN;delete process.env.GITHUB_TOKEN;globalThis.fetch=()=>{throw Error('Unexpected network access');};
+cp.spawnSync=(program,args,options)=>{calls.push({program,args});let output;if(program==='gh'){assert.equal(args[0],'api');assert.equal(args.length,2);const path=args[1].replace(${JSON.stringify('repos/'+repository+'/')},'');assert(Object.hasOwn(state.api,path),'Unexpected fixture API '+path);output=JSON.stringify(state.api[path]);}
+else if(program==='git'){if(args[0]==='-C')args=args.slice(2);if(args.join(' ')==='rev-parse HEAD')output=tooling;else if(args.join(' ')==='rev-parse HEAD^{tree}')output=${JSON.stringify(tree)};else if(args[0]==='merge-base'){assert.deepEqual(args,['merge-base','--is-ancestor',tooling,'origin/main']);output='';}else if(args[0]==='show'){const [revision,...name]=args[1].split(':');assert([tooling,target.sourceCommit].includes(revision));assert(Object.hasOwn(state.sourceFiles,name.join(':')));output=state.sourceFiles[name.join(':')];}else{assert.deepEqual(args,['ls-remote','--exit-code','origin','refs/tags/v1.2.4','refs/tags/v1.2.4^{}']);output=target.sourceCommit+'\\trefs/tags/v1.2.4\\n';}}
+else{assert.equal(program,'tar');assert(['-tf','-xOf'].includes(args[0]));return real(program,args,options);}return {status:0,stdout:Buffer.from(output),stderr:Buffer.alloc(0)};};syncBuiltinESMExports();
+try{const m=await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)});await m.bootstrapSeal(state.packet,process.argv[2]==='revalidate');writeFileSync(state.root+'/result.json',JSON.stringify({ok:true,calls}));}catch(e){writeFileSync(state.root+'/result.json',JSON.stringify({ok:false,code:e.code,diagnostic:(await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)})).diagnosticCode(e),message:e.message,stack:e.stack,calls}));process.exitCode=1;}`;
+  const stateFile=join(root,'fixture.json');writeFileSync(stateFile,JSON.stringify(state));
+  const run=(revalidate=false)=>{const child=spawnSync(process.execPath,['--input-type=module','-e',runner,stateFile,revalidate?'revalidate':'seal'],{encoding:'utf8',env:{...process.env,GH_TOKEN:'',GITHUB_TOKEN:''}});assert(existsSync(join(root,'result.json')),child.stderr);return {...JSON.parse(readFileSync(join(root,'result.json'))),status:child.status};};
+  return {root,packet,identity,context,target,run,read:name=>JSON.parse(readFileSync(join(packet,name))),write:(name,value)=>writeFileSync(join(packet,name),JSON.stringify(value))};
+}
+
+test('bootstrap sealing reproduces the original sourceCommit mismatch in the actual seal path',async()=>{
+  const f=await bootstrapSealFixture({original:true});try{const result=f.run();assert.equal(result.status,1);assert.equal(result.code,'ERR_ASSERTION');assert.match(result.message,/sourceCommit/);assert.match(result.stack,/bootstrapSeal/);assert(!existsSync(join(f.packet,'release.json')));}finally{await rm(f.root,{recursive:true,force:true});}
+});
+
+test('bootstrap sealing accepts authenticated archive source and supports downstream revalidation and transport',async()=>{
+  const f=await bootstrapSealFixture();try{
+    const result=f.run();assert.equal(result.status,0,result.message+'\n'+result.stack);const receipt=f.read('release.json');
+    assert.equal(receipt.purpose,'published-alias');assert.equal(receipt.promotionEligible,false);assert.equal(receipt.aliasEligible,true);assert.equal(receipt.historicalPromotionRenewed,false);assert.equal(receipt.context.historicalPromotionRenewed,false);assert.equal(receipt.context.target.sourceCommit,f.identity.sourceCommit);
+    assert.equal(f.run(true).status,0);assert.throws(()=>validatePacketPurpose(receipt,{purpose:'release',pullRequest:null}));
+    const files=await snapshot(f.packet),zip=await artifactZip(Object.keys(files).map(name=>({name,data:readFileSync(join(f.packet,name))})),undefined,false,{},false);
+    await qualityZip(zip,'sha256:'+hash(zip),undefined,{manifest:'transport.json'});
+    for(const [field,value]of [['promotionEligible',true],['purpose','release'],['historicalPromotionRenewed',true]]){f.write('release.json',{...receipt,[field]:value});const bad=f.run(true);assert.equal(bad.status,1,field);assert.match(bad.stack,/validateBootstrapReceipt/);}f.write('release.json',receipt);
+  }finally{await rm(f.root,{recursive:true,force:true});}
+});
+
+test('bootstrap sealing rejects exact identity, archive, authorization and freshness violations',async t=>{
+  const cases=[
+    ['changed sourceCommit',f=>f.identity.sourceCommit=source,/sourceCommit/],
+    ['missing sourceCommit',f=>delete f.identity.sourceCommit,/sourceCommit/],
+    ['changed sourceTree',f=>f.identity.sourceTree=tree,/sourceTree/],
+    ['missing sourceTree',f=>delete f.identity.sourceTree,/sourceTree/],
+    ['changed OCI index',f=>f.identity.indexDigest=sha,/indexDigest/],
+    ['changed platform manifest',f=>f.identity.platformDigest=sha,/platformDigest/],
+    ['changed configuration',f=>f.identity.configDigest=sha,/configDigest/],
+    ['reordered layer identities',f=>f.identity.diffIDs.reverse(),/diffIDs/],
+    ['changed archive checksum',f=>f.identity.archiveSHA256='f'.repeat(64),/archiveSHA256/],
+    ['invalid OCI archive',f=>f.corruptArchive=true,/OCI_ARCHIVE_READ_INVALID/],
+    ['missing qualification evidence',f=>f.missingFile='scanner-version.json',/ENOENT/],
+    ['expired upstream source CI',f=>f.api['actions/runs/42'].created_at=new Date(now-86400001).toISOString(),/expired/],
+    ['expired security database',f=>f.scanner.VulnerabilityDB.NextUpdate=new Date(now-1).toISOString(),/stale or invalid/],
+    ['unauthorized bootstrap entry',f=>f.env.RELEASE_OPERATION='verify',/bootstrapEntry/],
+    ['different current main',f=>f.api['branches/main'].commit.sha=tree,/current main/],
+    ['blocking runtime evidence',f=>f.runtime.blocked=true,/runtime\.blocked/]
+  ];
+  for(const [name,change,reason]of cases)await t.test(name,async()=>{const f=await bootstrapSealFixture({change});try{const result=f.run();assert.equal(result.status,1);assert.match(result.message+'\n'+result.stack+'\n'+result.diagnostic,reason);assert(!existsSync(join(f.packet,'release.json')));}finally{await rm(f.root,{recursive:true,force:true});}});
+});
 test('bootstrap freshness is new runtime/current tooling evidence, never renewal of historical promotion eligibility',()=>{
   const f=bootstrapReceiptFixture();checkBootstrap(f);
   for(const change of [f=>f.receipt.promotionEligible=true,f=>f.receipt.purpose='release',f=>f.receipt.aliasEligible=false,f=>f.receipt.historicalPromotionRenewed=true,f=>f.context.historicalPromotionRenewed=true,f=>f.context.entry.operation='verify',f=>f.context.entry.publish=true,f=>f.context.target={...f.context.target,indexDigest:sha},f=>f.identity.sourceCommit=source,f=>f.identity.sourceTree=tree,f=>f.context.selection.createdAt=new Date(now-86400001).toISOString(),f=>f.scanner.VulnerabilityDB.DownloadedAt=new Date(now-3600001).toISOString(),f=>f.scanner.VulnerabilityDB.NextUpdate=new Date(now-1).toISOString(),f=>delete f.files['runtime-scan.json'],f=>f.runtime.secrets=1,f=>f.runtime.blocked=true,f=>f.runtime.results=[],f=>f.runtime.results[0].vulnerabilities=[{severity:'HIGH'}],f=>f.scan.imageConfigScanners=[],f=>f.scan.scanners=['vuln'],f=>f.scanner.Version='invalid']){const bad=bootstrapReceiptFixture();change(bad);assert.throws(()=>checkBootstrap(bad));}

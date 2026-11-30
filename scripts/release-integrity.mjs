@@ -975,7 +975,7 @@ async function bootstrapSeal(root,revalidate=false){
   const current=resolve(root,'..',`bootstrap-current-${process.env.GITHUB_RUN_ATTEMPT}.json`);await bootstrapResolve(current);same(await readJSON(current),context);
   if(revalidate)validateCombinedPhase(currentRun(context.entry.runId),currentJobs(currentRun(context.entry.runId)),context.entry);
   const inspected=await inspectArchive(resolve(root,'runtime/archive.oci.tar'),context.target.sourceCommit,context.target.version);
-  same(inspected,Object.fromEntries(Object.entries(identity).filter(([k])=>!['sourceCommit','sourceTree'].includes(k))));
+  same(inspected,Object.fromEntries(Object.entries(identity).filter(([k])=>k!=='sourceTree')));
   const files=await snapshot(root);delete files['release.json'];delete files['transport.json'];
   const receipt=revalidate?await readJSON(resolve(root,'release.json')):{purpose:'published-alias',promotionEligible:false,aliasEligible:true,historicalPromotionRenewed:false,context,files,indexDigest:identity.indexDigest,archiveSHA256:identity.archiveSHA256};
   validateBootstrapReceipt(receipt,context,identity,files,await readJSON(resolve(root,'runtime-scan.json')),await readJSON(resolve(root,'release-scan-identity.json')),await readJSON(resolve(root,'scanner-version.json')),Date.now(),revalidate);
