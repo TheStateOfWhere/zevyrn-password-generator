@@ -1,7 +1,7 @@
 name: One-off published Zevyrn screenshots
 on:
   push:
-    branches: ['screenshots/published-v1.2.4-20261201']
+    branches: ['screenshots/published-v1.2.4-recovery-20261201']
     paths:
       - '.github/workflows/capture-published-screenshots.yml'
       - 'scripts/capture-published-screenshots.mjs'
@@ -12,7 +12,7 @@ jobs:
     if: >-
       github.repository == 'TheStateOfWhere/zevyrn-password-generator' &&
       github.event_name == 'push' && github.event.created == true &&
-      github.ref == 'refs/heads/screenshots/published-v1.2.4-20261201' &&
+      github.ref == 'refs/heads/screenshots/published-v1.2.4-recovery-20261201' &&
       github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -20,13 +20,15 @@ jobs:
       run:
         shell: bash
     env:
-      SHOT_ROOT: ${{ runner.temp }}/zevyrn-published-screenshots
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
+      - name: Initialize screenshot evidence directory
+        run: |
+          printf 'SHOT_ROOT=%s\n' "$RUNNER_TEMP/zevyrn-published-screenshots" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, existing approved pin
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0, existing approved pin
         with:
           node-version: '24.22.1'

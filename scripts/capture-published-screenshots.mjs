@@ -30,14 +30,16 @@ async function preflight(){
   assert(process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted');
   assert(process.platform==='linux'&&process.arch==='x64');
   assert(process.env.GITHUB_REPOSITORY==='TheStateOfWhere/zevyrn-password-generator');
-  assert(process.env.GITHUB_REF==='refs/heads/screenshots/published-v1.2.4-20261201');
+  assert(process.env.GITHUB_REF==='refs/heads/screenshots/published-v1.2.4-recovery-20261201');
   assert(process.env.GITHUB_EVENT_NAME==='push'&&process.env.GITHUB_RUN_ATTEMPT==='1');
   assert(!process.env.DOCKER_HOST||process.env.DOCKER_HOST==='unix:///var/run/docker.sock');
   assert(!process.env.DOCKER_CONTEXT||process.env.DOCKER_CONTEXT==='default');
   assert(lstatSync('/var/run/docker.sock').isSocket());
   const head=command('git',['rev-parse','HEAD']).trim();
   assert.equal(head,process.env.GITHUB_SHA);
-  assert.equal(command('git',['rev-parse','HEAD^']).trim(),base);
+  assert.equal(command('git',['rev-parse','HEAD^']).trim(),'25f5cee9e7fdaeeb6361e052ab47b89ee9665aee');
+  assert.equal(command('git',['rev-parse','HEAD^^']).trim(),base);
+  assert.equal(command('git',['rev-parse','HEAD~2^{tree}']).trim(),'400525ffccb9bf1a25bb86f84e34d9f4f3e6b770');
   assert.deepEqual(command('git',['diff','--name-only',base,head]).trim().split('\n').sort(),[
     '.github/workflows/capture-published-screenshots.yml','scripts/capture-published-screenshots.mjs']);
   assert.deepEqual(command('git',['diff','--name-status',base,head]).trim().split('\n').sort(),[
