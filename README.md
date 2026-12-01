@@ -121,30 +121,24 @@ That designation is separate from Docker `latest`.
 See [publication records](RELEASE-NOTES.md) and the
 [maintainer release process](docs/RELEASING.md).
 
-## Screenshots
+## Application preview
 
-Captured from the accepted, unreleased development baseline `0fa0a77a` at
-1280px desktop and 390px mobile widths. All visible passwords are public,
-deterministic demonstration data and must never be used as credentials.
-Clipboard feedback is shown using a simulated success response.
+Screenshots show published **Zevyrn v1.2.4**. Displayed passwords are public
+demonstration values and must not be used as credentials. The mobile preview uses
+browser viewport emulation. Select an image to view the original full-page PNG.
 
-### Main interface and active settings
+<p>
+  <a href="docs/screenshots/readable-desktop.png"><img src="docs/screenshots/readable-desktop.png" alt="Zevyrn v1.2.4 desktop showing the Readable profile and a generated demonstration password" width="640"></a>
+</p>
 
-![Unreleased Zevyrn desktop with a Readable password and active settings summary](docs/screenshots/desktop-zevyrn.jpg)
+*Readable profile on desktop.*
 
-### Five-password batch and local copy feedback
+<p>
+  <a href="docs/screenshots/readable-mobile.png"><img src="docs/screenshots/readable-mobile.png" alt="Zevyrn v1.2.4 Readable profile in an emulated mobile viewport" width="180"></a>
+  <a href="docs/screenshots/batch-five-desktop.png"><img src="docs/screenshots/batch-five-desktop.png" alt="Zevyrn v1.2.4 desktop showing five generated Strong Random demonstration passwords" width="400"></a>
+</p>
 
-![Unreleased Zevyrn Strong Random batch in Midnight, with Copied feedback beside the first password](docs/screenshots/batch-five-zevyrn.jpg)
-
-### Mobile layout
-
-![Unreleased Zevyrn mobile interface with a Readable password and active settings summary](docs/screenshots/mobile-zevyrn.jpg)
-
-Earlier v1.1.0 theme previews remain available for historical reference:
-[Midnight](docs/screenshots/desktop-midnight.jpg),
-[Aurora](docs/screenshots/desktop-aurora.jpg),
-[Dusk](docs/screenshots/desktop-dusk.jpg) and
-[Slate](docs/screenshots/desktop-slate.jpg). The current visual themes are unchanged.
+*Supporting previews: Readable on mobile and a five-password batch.*
 
 ## Development and licensing
 
