@@ -1,9 +1,9 @@
 // UNAPPLIED PROPOSAL. Presentation capture only; never build or serve source assets.
 import {readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, lstatSync, mkdtempSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {createServer} from 'node:net';
+import {createServer, connect, isIPv4} from 'node:net';
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
 
@@ -18,12 +18,71 @@ mkdirSync(root,{recursive:true});
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const save=(name,value)=>writeFileSync(join(root,name),JSON.stringify(value,null,2)+'\n');
 const read=name=>JSON.parse(readFileSync(join(root,name),'utf8'));
-const command=(name,args,options={})=>execFileSync(name,args,{encoding:'utf8',timeout:120000,maxBuffer:8*1024*1024,...options});
+const command=(name,args,options={})=>execFileSync(name,args,{encoding:'utf8',timeout:120000,maxBuffer:8*1024*1024,stdio:['pipe','pipe','pipe'],...options});
 const state=()=>read('RESOURCE-STATE.json');
 const docker=(args)=>command('docker',args,{env:{PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:'unix:///var/run/docker.sock',DOCKER_CONFIG:state().dockerConfig}});
 const dockerJSON=args=>JSON.parse(docker(args));
 const optionalJSON=args=>{try{return dockerJSON(args);}catch(error){if(error.status===1)return null;throw error;}};
-let browser, stage='initialization';
+let browser, relay, stage='initialization', assertionFailure=null;
+
+// BEGIN TESTED INSPECTION HELPERS
+function check(id,property,expected,actual){
+  try{assert.deepEqual(actual,expected);}catch{assertionFailure={id,property,expected,actual};throw new assert.AssertionError({message:id});}
+}
+function unboundPorts(value){return value===null||value===undefined||typeof value==='object'&&!Array.isArray(value)&&Object.entries(value).every(([key,bindings])=>/^\d+\/(tcp|udp)$/.test(key)&&(bindings===null||Array.isArray(bindings)&&bindings.length===0));}
+function validateOwned(c,n,s,configDigest,reference,ownerLabel){
+  check('OC_ID','Id',s.containerId,c.Id);
+  check('OC_NAME','Name','/'+s.name,c.Name);
+  check('OC_OWNER','Config.Labels[owner].matches',true,c.Config?.Labels?.[ownerLabel]===s.owner);
+  check('OC_IMAGE_ID','Image',configDigest,c.Image);
+  check('OC_IMAGE_REF','Config.Image',reference,c.Config?.Image);
+  check('OC_RUNNING','State.Running',true,c.State?.Running);
+  check('OC_READ_ONLY','HostConfig.ReadonlyRootfs',true,c.HostConfig?.ReadonlyRootfs);
+  check('OC_USER','Config.User','10001:10001',c.Config?.User);
+  check('OC_PRIVILEGED','HostConfig.Privileged',false,c.HostConfig?.Privileged);
+  check('OC_CAP_DROP','HostConfig.CapDrop',['ALL'],c.HostConfig?.CapDrop?.map(x=>x.toUpperCase()));
+  check('OC_CAP_ADD','HostConfig.CapAdd.empty',true,c.HostConfig?.CapAdd==null||Array.isArray(c.HostConfig.CapAdd)&&c.HostConfig.CapAdd.length===0);
+  check('OC_NO_NEW_PRIVILEGES','HostConfig.SecurityOpt.no-new-privileges',true,c.HostConfig?.SecurityOpt?.some(x=>x==='no-new-privileges'||x==='no-new-privileges:true')===true);
+  check('OC_BIND_MOUNTS','HostConfig.Binds.empty',true,c.HostConfig?.Binds==null||Array.isArray(c.HostConfig.Binds)&&c.HostConfig.Binds.length===0);
+  check('OC_MOUNTS','Mounts.only-temporary-tmp',true,Array.isArray(c.Mounts)&&c.Mounts.every(m=>m.Type==='tmpfs'&&m.Destination==='/tmp'));
+  check('OC_TMPFS_PATH','HostConfig.Tmpfs.paths',['/tmp'],Object.keys(c.HostConfig?.Tmpfs||{}));
+  check('OC_TMPFS_FLAGS','HostConfig.Tmpfs[/tmp].safe',true,['rw','noexec','nosuid'].every(flag=>String(c.HostConfig?.Tmpfs?.['/tmp']).split(',').includes(flag)));
+  check('OC_PUBLISH_ALL','HostConfig.PublishAllPorts',false,c.HostConfig?.PublishAllPorts);
+  check('OC_NO_HOST_PUBLICATION','HostConfig.PortBindings.unbound',true,unboundPorts(c.HostConfig?.PortBindings));
+  check('OC_NO_EFFECTIVE_PUBLICATION','NetworkSettings.Ports.unbound',true,unboundPorts(c.NetworkSettings?.Ports));
+  check('OC_NETWORK_ID','network.Id',s.networkId,n.Id);
+  check('OC_NETWORK_NAME','network.Name',s.network,n.Name);
+  check('OC_NETWORK_OWNER','network.Labels[owner].matches',true,n.Labels?.[ownerLabel]===s.owner);
+  check('OC_NETWORK_DRIVER','network.Driver','bridge',n.Driver);
+  check('OC_NETWORK_INTERNAL','network.Internal',true,n.Internal);
+  check('OC_NETWORK_MODE','HostConfig.NetworkMode',s.network,c.HostConfig?.NetworkMode);
+  check('OC_NETWORK_MEMBERSHIP','NetworkSettings.Networks.names',[s.network],Object.keys(c.NetworkSettings?.Networks||{}));
+  const endpoint=c.NetworkSettings.Networks[s.network];
+  check('OC_ENDPOINT_NETWORK','endpoint.NetworkID',s.networkId,endpoint.NetworkID);
+  check('OC_NETWORK_CONTAINERS','network.Containers.ids',[s.containerId],Object.keys(n.Containers||{}));
+  check('OC_ENDPOINT_ADDRESS','endpoint.IPAddress.privateIPv4',true,isIPv4(endpoint.IPAddress)&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(endpoint.IPAddress));
+  check('OC_ENDPOINT_MATCH','network.Containers.IPv4Address',endpoint.IPAddress,String(n.Containers[s.containerId].IPv4Address).split('/')[0]);
+}
+function projectContainer(c){return {Id:c.Id,Name:c.Name,Image:c.Image,Config:{Image:c.Config?.Image,User:c.Config?.User,ownerMatches:c.Config?.Labels?.[label]===state().owner},State:{Status:c.State?.Status,Running:c.State?.Running,ExitCode:c.State?.ExitCode,OOMKilled:c.State?.OOMKilled,hasError:!!c.State?.Error,Health:{Status:c.State?.Health?.Status,FailingStreak:c.State?.Health?.FailingStreak,checks:c.State?.Health?.Log?.slice(-3).map(x=>({Start:x.Start,End:x.End,ExitCode:x.ExitCode}))}},HostConfig:{ReadonlyRootfs:c.HostConfig?.ReadonlyRootfs,Privileged:c.HostConfig?.Privileged,CapAdd:c.HostConfig?.CapAdd,CapDrop:c.HostConfig?.CapDrop,SecurityOpt:c.HostConfig?.SecurityOpt,NetworkMode:c.HostConfig?.NetworkMode,PortBindings:c.HostConfig?.PortBindings,PublishAllPorts:c.HostConfig?.PublishAllPorts,Tmpfs:c.HostConfig?.Tmpfs,bindMountCount:c.HostConfig?.Binds?.length||0},NetworkSettings:{Ports:c.NetworkSettings?.Ports,Networks:Object.fromEntries(Object.entries(c.NetworkSettings?.Networks||{}).map(([name,e])=>[name,{NetworkID:e.NetworkID,IPAddress:e.IPAddress}]))},Mounts:c.Mounts?.map(m=>({Type:m.Type,Destination:m.Destination,RW:m.RW}))};}
+function projectNetwork(n){return {Id:n.Id,Name:n.Name,Driver:n.Driver,Internal:n.Internal,ownerMatches:n.Labels?.[label]===state().owner,Containers:Object.fromEntries(Object.entries(n.Containers||{}).map(([id,e])=>[id,{IPv4Address:e.IPv4Address}]))};}
+function summarizeLogs(text){const lines=String(text).split('\n').filter(Boolean).slice(-40);return {rawOutputRetained:false,lineCount:lines.length,counts:{emergency:lines.filter(x=>/\[emerg\]/.test(x)).length,error:lines.filter(x=>/\[error\]/.test(x)).length,permissionDenied:lines.filter(x=>/permission denied/i.test(x)).length,readOnly:lines.filter(x=>/read-only file system/i.test(x)).length,addressInUse:lines.filter(x=>/address already in use/i.test(x)).length,workerStart:lines.filter(x=>/start worker process/.test(x)).length}};}
+async function startRelay(host,port){
+  check('OC_RELAY_TARGET','relay.target.valid',true,isIPv4(host)&&Number.isInteger(port)&&port>0&&port<65536);
+  const sockets=new Set(),server=createServer(client=>{const upstream=connect({host,port});for(const socket of [client,upstream]){sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.on('error',()=>{client.destroy();upstream.destroy();});socket.setTimeout(15000,()=>socket.destroy());}client.pipe(upstream);upstream.pipe(client);});
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  return {server,close:async()=>{for(const socket of sockets)socket.destroy();if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}};
+}
+// END TESTED INSPECTION HELPERS
+async function retainRuntimeFailure(){
+  if(!existsSync(join(root,'RESOURCE-STATE.json')))return;
+  const s=state();if(!s.containerId)return;
+  const containers=optionalJSON(['container','inspect',s.name]);if(!containers?.length)return;
+  save('CONTAINER-INSPECTION.json',projectContainer(containers[0]));
+  const networks=optionalJSON(['network','inspect',s.network]);if(networks?.length)save('NETWORK-INSPECTION.json',projectNetwork(networks[0]));
+  if(containers[0].Id!==s.containerId||containers[0].Config?.Labels?.[label]!==s.owner){save('CONTAINER-LOG-SUMMARY.json',{status:'SKIPPED_OWNERSHIP_NOT_VERIFIED'});return;}
+  const result=spawnSync('docker',['logs','--tail','40','--since','2m',s.containerId],{encoding:'utf8',timeout:5000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],env:{PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:'unix:///var/run/docker.sock',DOCKER_CONFIG:s.dockerConfig}});
+  save('CONTAINER-LOG-SUMMARY.json',{...summarizeLogs((result.stdout||'')+(result.stderr||'')),commandExitCode:result.status,collectionErrorClass:result.error?.name||null});
+}
 
 async function preflight(){
   stage='hosted-preflight';
@@ -37,9 +96,11 @@ async function preflight(){
   assert(lstatSync('/var/run/docker.sock').isSocket());
   const head=command('git',['rev-parse','HEAD']).trim();
   assert.equal(head,process.env.GITHUB_SHA);
-  assert.equal(command('git',['rev-parse','HEAD^']).trim(),'25f5cee9e7fdaeeb6361e052ab47b89ee9665aee');
-  assert.equal(command('git',['rev-parse','HEAD^^']).trim(),base);
-  assert.equal(command('git',['rev-parse','HEAD~2^{tree}']).trim(),'400525ffccb9bf1a25bb86f84e34d9f4f3e6b770');
+  assert.equal(command('git',['rev-parse',base+'^{tree}']).trim(),'400525ffccb9bf1a25bb86f84e34d9f4f3e6b770');
+  command('git',['merge-base','--is-ancestor',base,head]);
+  const originalFiles=command('git',['ls-tree','-r','--name-only',base]).trim().split('\n');assert.equal(originalFiles.length,114);
+  for(const file of originalFiles)assert.equal(sha(readFileSync(file)),sha(command('git',['show',base+':'+file],{encoding:null})));
+  assert.equal(command('git',['status','--porcelain=v1','--untracked-files=all']).trim(),'');
   assert.deepEqual(command('git',['diff','--name-only',base,head]).trim().split('\n').sort(),[
     '.github/workflows/capture-published-screenshots.yml','scripts/capture-published-screenshots.mjs']);
   assert.deepEqual(command('git',['diff','--name-status',base,head]).trim().split('\n').sort(),[
@@ -85,13 +146,13 @@ async function cleanup(){
   if(!existsSync(join(root,'RESOURCE-STATE.json'))){save('CLEANUP.json',{noResourcesCreated:true,verified:true});return;}
   const s=state(),result={containerRemoved:false,networkRemoved:false,imageCacheRetained:true};
   const containers=optionalJSON(['container','inspect',s.name]);
-  if(containers){assert.equal(containers.length,1);assert.equal(containers[0].Config.Labels?.[label],s.owner);assert.equal(containers[0].Config.Image,ref);docker(['container','rm','--force',s.name]);}
+  if(containers){check('CL_CONTAINER_COUNT','container.inspect.length',1,containers.length);check('CL_OWNER','Config.Labels[owner].matches',true,containers[0].Config.Labels?.[label]===s.owner);check('CL_IMAGE_REF','Config.Image',ref,containers[0].Config.Image);docker(['container','rm','--force',s.name]);}
   result.containerRemoved=optionalJSON(['container','inspect',s.name])===null;
   const networks=optionalJSON(['network','inspect',s.network]);
-  if(networks){assert.equal(networks[0].Labels?.[label],s.owner);docker(['network','rm',s.network]);}
+  if(networks){check('CL_NETWORK_COUNT','network.inspect.length',1,networks.length);check('CL_NETWORK_OWNER','network.Labels[owner].matches',true,networks[0].Labels?.[label]===s.owner);docker(['network','rm',s.network]);}
   result.networkRemoved=optionalJSON(['network','inspect',s.network])===null;
   if(s.port){const check=createServer();await new Promise((resolve,reject)=>{check.once('error',reject);check.listen(s.port,'127.0.0.1',()=>check.close(resolve));});result.loopbackPortReleased=true;}
-  result.verified=result.containerRemoved&&result.networkRemoved;save('CLEANUP.json',result);assert(result.verified);
+  result.verified=result.containerRemoved&&result.networkRemoved;save('CLEANUP.json',result);check('CL_REMOVED','owned resources absent',true,result.verified);
 }
 
 async function capture(){
@@ -104,17 +165,24 @@ async function capture(){
   stage='anonymous-pull';docker(['pull','--platform','linux/amd64',ref]);
   const images=dockerJSON(['image','inspect',ref]);assert.equal(images.length,1);const imageInfo=images[0];
   assert.equal(imageInfo.Id,configDigest);assert.equal(imageInfo.Os,'linux');assert.equal(imageInfo.Architecture,'amd64');assert(imageInfo.RepoDigests.includes(ref));
-  stage='owned-container';const portServer=createServer();await new Promise((resolve,reject)=>{portServer.once('error',reject);portServer.listen(0,'127.0.0.1',resolve);});s.port=portServer.address().port;await new Promise(resolve=>portServer.close(resolve));save('RESOURCE-STATE.json',s);
+  stage='owned-container';
   s.networkId=docker(['network','create','--internal','--driver','bridge','--label',label+'='+s.owner,s.network]).trim();save('RESOURCE-STATE.json',s);
   s.containerId=docker(['create','--name',s.name,'--label',label+'='+s.owner,'--platform','linux/amd64','--pull=never','--network',s.network,
-    '--publish','127.0.0.1:'+s.port+':8080','--user','10001:10001','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=16m,mode=1777',
+    '--user','10001:10001','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,size=16m,mode=1777',
     '--cap-drop','ALL','--security-opt','no-new-privileges:true','--memory','128m','--cpus','1','--pids-limit','128','--restart','no',ref]).trim();save('RESOURCE-STATE.json',s);
-  docker(['start',s.containerId]);const started=Date.now(),url='http://127.0.0.1:'+s.port;
-  let inspected;while(Date.now()-started<60000){inspected=dockerJSON(['container','inspect',s.containerId])[0];assert.equal(inspected.Image,configDigest);if(!inspected.State.Running)throw Error('CONTAINER_STOPPED');if(inspected.State.Health?.Status==='healthy')break;await new Promise(resolve=>setTimeout(resolve,500));}
-  assert.equal(inspected.State.Health?.Status,'healthy');assert(inspected.HostConfig.ReadonlyRootfs);assert.equal(inspected.Config.User,'10001:10001');assert(!inspected.HostConfig.Privileged);
-  assert.deepEqual(inspected.NetworkSettings.Ports['8080/tcp'],[{HostIp:'127.0.0.1',HostPort:String(s.port)}]);
-  const health=await fetch(url+'/healthz',{signal:AbortSignal.timeout(5000)});assert.equal(health.status,200);
-  save('STARTUP-HEALTH.json',{container:s.name,containerId:s.containerId,imageId:configDigest,publishedReference:ref,platform:'linux/amd64',running:true,healthStatus:inspected.State.Health.Status,healthHTTPStatus:health.status,loopbackOnly:true,startupMS:Date.now()-started,readOnly:true,nonroot:true,privileged:false,mounts:inspected.Mounts.map(m=>({type:m.Type,destination:m.Destination})),observedAtUTC:new Date().toISOString()});
+  docker(['start',s.containerId]);const started=Date.now();let inspected,network;
+  do{const list=dockerJSON(['container','inspect',s.containerId]);check('OC_CONTAINER_COUNT','container.inspect.length',1,list.length);inspected=list[0];
+    const networks=dockerJSON(['network','inspect',s.network]);check('OC_NETWORK_COUNT','network.inspect.length',1,networks.length);network=networks[0];
+    save('CONTAINER-INSPECTION.json',projectContainer(inspected));save('NETWORK-INSPECTION.json',projectNetwork(network));
+    validateOwned(inspected,network,s,configDigest,ref,label);
+    if(inspected.State.Health?.Status==='healthy')break;await new Promise(resolve=>setTimeout(resolve,500));
+  }while(Date.now()-started<60000);
+  check('OC_HEALTH','State.Health.Status','healthy',inspected.State.Health?.Status??null);
+  const ip=inspected.NetworkSettings.Networks[s.network].IPAddress;
+  relay=await startRelay(ip,8080);s.port=relay.server.address().port;save('RESOURCE-STATE.json',s);
+  const address=relay.server.address();check('OC_LOOPBACK','relay.address','127.0.0.1',address.address);check('OC_PORT','relay.port.valid',true,Number.isInteger(s.port)&&s.port>0&&s.port<65536);
+  const url='http://127.0.0.1:'+s.port,health=await fetch(url+'/healthz',{signal:AbortSignal.timeout(5000)});check('OC_HTTP','healthz.status',200,health.status);
+  save('STARTUP-HEALTH.json',{container:s.name,containerId:s.containerId,imageId:configDigest,publishedReference:ref,platform:'linux/amd64',running:true,healthStatus:inspected.State.Health.Status,healthHTTPStatus:health.status,loopbackOnly:true,startupMS:Date.now()-started,readOnly:true,nonroot:true,privileged:false,transport:'runner-local TCP relay; no Docker published ports; internal network retained',observedAtUTC:new Date().toISOString()});
   stage='genuine-ui';const context=await browser.newContext({viewport:{width:1280,height:900},deviceScaleFactor:1,locale:'en-US',timezoneId:'UTC',colorScheme:'light',reducedMotion:'reduce'}),page=await context.newPage();
   const browserErrors=[];page.on('pageerror',()=>browserErrors.push('page-error'));
   await page.goto(url,{waitUntil:'load'});await page.waitForFunction(()=>document.getElementById('status')?.textContent?.startsWith('Ready.')&&!document.getElementById('generate')?.disabled&&!document.getElementById('theme')?.disabled);
@@ -156,5 +224,5 @@ function finalize(){
   writeFileSync(join(root,'GALLERY.html'),gallery);const files={};for(const name of readdirSync(root).sort()){if(name==='SHA256-MANIFEST.json')continue;assert(!lstatSync(join(root,name)).isSymbolicLink());assert(lstatSync(join(root,name)).isFile());files[name]=sha(readFileSync(join(root,name)));}save('SHA256-MANIFEST.json',{schemaVersion:1,purpose:'presentation-screenshots',promotionEligible:false,image:ref,files});
 }
 
-try{const mode=process.argv[2];if(mode==='preflight')await preflight();else if(mode==='capture'){try{await capture();}finally{await browser?.close();await cleanup();}}else if(mode==='cleanup')await cleanup();else if(mode==='finalize')finalize();else throw Error('UNSUPPORTED_MODE');}
-catch(error){save('FAILURE.json',{stage,errorClass:error.name,purpose:'presentation-screenshots',promotionEligible:false,operatorReviewRequired:true});console.error('SCREENSHOT_PROPOSAL_EXECUTION_FAILED stage='+stage+' class='+error.name);process.exitCode=1;}
+try{const mode=process.argv[2];if(mode==='preflight')await preflight();else if(mode==='capture'){try{await capture();}catch(error){try{save('CAPTURE-FAILURE.json',{stage,errorClass:error.name,assertion:assertionFailure,purpose:'presentation-screenshots',promotionEligible:false});await retainRuntimeFailure();}catch{save('DIAGNOSTIC-STATUS.json',{status:'PARTIAL',rawErrorsSuppressed:true});}throw error;}finally{try{await browser?.close();}finally{try{await relay?.close();}finally{await cleanup();}}}}else if(mode==='cleanup')await cleanup();else if(mode==='finalize')finalize();else throw Error('UNSUPPORTED_MODE');}
+catch(error){save('FAILURE.json',{stage,errorClass:error.name,assertion:assertionFailure,purpose:'presentation-screenshots',promotionEligible:false,operatorReviewRequired:true});console.error('SCREENSHOT_PROPOSAL_EXECUTION_FAILED stage='+stage+' class='+error.name);process.exitCode=1;}
