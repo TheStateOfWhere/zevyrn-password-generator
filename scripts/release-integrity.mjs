@@ -93,7 +93,7 @@ export function sanitizedScannerMetadata(input){
 }
 export function sanitizedScanSummary(input){
   if(!input)return null;assert(typeof input.blocked==='boolean');const result={blocked:input.blocked};
-  for(const name of ['blockingVulnerabilities','secrets','approvedHighCount','unapprovedHighCount']){
+  for(const name of ['blockingVulnerabilities','secrets','approvedHighCount','unapprovedHighCount','advisoryHighCount']){
     if(Object.hasOwn(input,name)){assert(Number.isSafeInteger(input[name])&&input[name]>=0);result[name]=input[name];}
   }
   assert(Object.hasOwn(result,'blockingVulnerabilities')&&Object.hasOwn(result,'secrets'));return result;
