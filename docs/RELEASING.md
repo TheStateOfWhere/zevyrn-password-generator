@@ -451,7 +451,7 @@ consolidation preserves Trivy 0.76.0 and its approved archive checksum.
 Missing, malformed, ambiguous or unsupported configuration fails closed. Workflows
 authenticate the download before extraction/execution and check the executed
 version before fetching the database. Report versions must match reviewed source.
-The existing vulnerability/secret gates, exact builder dispositions, fresh database
+The role-specific vulnerability/secret gates, historical builder dispositions, fresh database
 verification, original 24-hour evidence limit and one-hour promotion limit remain.
 Protected publication uses validators from the authenticated release source after
 owner approval; a packet cannot override their scanner policy. Historical fixed
@@ -535,3 +535,38 @@ continues scanning the last accepted publication. Its version need not equal the
 current development version. Neither release outputs nor a registry latest tag
 automatically updates source or monitoring. Standard Docker/Compose installation
 and the private/internal-network or localhost deployment boundary are unchanged.
+
+## Security acceptance by artifact role
+
+Runtime images and distributed application artifacts retain HIGH/CRITICAL and
+secret blocking. The existing npm audit gate is unchanged. Builder HIGH findings
+are advisory by role; builder CRITICAL, secrets, scanner failures and missing,
+malformed or unauthenticated evidence still block. MEDIUM, LOW and UNKNOWN
+handling is unchanged. Runtime hardening, application and all eight browser
+suites remain mandatory; advisory findings cannot skip them.
+
+Sanitized reports retain each finding's original severity, package, installed
+and fixed versions. Builder advisoryHighCount records all HIGH occurrences.
+Legacy approvedHighCount/unapprovedHighCount count exact matches/nonmatches to
+the historical catalog only; rawBlockingVulnerabilities retains the legacy
+HIGH/CRITICAL total. None of these legacy counters grants builder acceptance.
+The unchanged ci-builder-exceptions.json and historical approvals remain
+traceable. Matching exception annotations describe historical approval, not
+the basis for advisory treatment. No CVE-specific approval is required for a
+new ordinary builder HIGH. Old summaries without advisoryHighCount must be
+regenerated through normal authenticated quality validation, never relabeled.
+
+Builder-only placement does not establish harmlessness. Confirmed compromise
+or threats to compiler/build integrity or distributed artifacts remain blocking:
+stop integration/publication and obtain explicit owner review through the
+existing protected PR and publication approval process. Automated provenance
+and checksum checks authenticate identity, not absence of malicious behavior.
+Do not approve publication while such a concern is unresolved. The role policy
+does not override dependency auditing, compiler checks or any integrity failure.
+
+This policy requires explicit owner authorization and independent review of the
+exact policy diff before hosted qualification. PR checks execute candidate code
+and cannot authorize their own policy change. Protected-main requirements and
+publication approval remain unchanged. Freshness stays 24 hours for reused main
+evidence and one hour for promotion database evidence. Earlier release and
+incident records describe the policy in force at that time and remain intact.

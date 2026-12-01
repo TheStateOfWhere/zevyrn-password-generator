@@ -171,10 +171,10 @@ test('reviewed builder HIGH occurrences remain visible with original severities 
     assert.deepEqual(finding.exception,{rationale:exceptionPolicy.exceptions[i].rationale,reviewReference:exceptionPolicy.exceptions[i].reviewReference});
   }
   assert.deepEqual(report,original,'Assessment must not modify the scanner report');
-  assert.equal(assessTrivy(report,'builder').blocked,true,'No implicit exceptions in the assessment API');
+  assert.equal(assessTrivy(report,'builder').blocked,false,'Builder HIGH is advisory without CVE-specific authority');
 });
 
-test('other CVEs, package names, versions and paths remain blocking for each reviewed builder HIGH',()=>{
+test('other builder HIGH identities are advisory without inheriting historical approvals',()=>{
   for(let index=0;index<3;index++)for(const field of ['VulnerabilityID','PkgName','InstalledVersion','PkgPath']) {
     const report=reviewedBuilder(),v=report.Results[1].Vulnerabilities[index],pkg=report.Results[1].Packages.at(-1);
     if(field==='VulnerabilityID')v[field]='CVE-2099-99999';
@@ -182,7 +182,7 @@ test('other CVEs, package names, versions and paths remain blocking for each rev
     if(field==='InstalledVersion'){v[field]='6.29.1';pkg.Version=v[field];}
     if(field==='PkgPath'){v[field]='app/node_modules/undici/package.json';pkg.FilePath=v[field];}
     const result=assessTrivy(report,'builder',exceptionPolicy);
-    assert.equal(result.blocked,true,field);assert.ok(result.unapprovedHighCount>=1,field);
+    assert.equal(result.blocked,false,field);assert.ok(result.unapprovedHighCount>=1,field);assert.equal(result.advisoryHighCount,3);
     assert.equal(result.results[1].vulnerabilities.length,3);
   }
   for(const path of [undefined,'']) {
@@ -191,7 +191,7 @@ test('other CVEs, package names, versions and paths remain blocking for each rev
   }
 });
 
-test('exceptions require matching package discovery and cannot exempt OS findings or another occurrence',()=>{
+test('historical annotations require exact discovery and do not classify other advisory occurrences',()=>{
   for(const change of ['absent','version','name']) {
     const report=reviewedBuilder(),pkg=report.Results[1].Packages.at(-1);
     if(change==='absent')report.Results[1].Packages.pop();
@@ -200,14 +200,14 @@ test('exceptions require matching package discovery and cannot exempt OS finding
     assert.equal(assessTrivy(report,'builder',exceptionPolicy).approvedHighCount,0);
   }
   const os=reviewedBuilder();os.Results[0].Vulnerabilities=[structuredClone(os.Results[1].Vulnerabilities[0])];
-  assert.equal(assessTrivy(os,'builder',exceptionPolicy).blocked,true);
+  assert.equal(assessTrivy(os,'builder',exceptionPolicy).blocked,false);
   os.Results[0].Vulnerabilities[0].PkgPath='';os.Results[0].Vulnerabilities[0].Severity='LOW';
   assert.equal(assessTrivy(os,'builder',exceptionPolicy).blocked,false,'OS findings do not require a Node.js package path');
   const duplicate=reviewedBuilder();
   duplicate.Results[1].Packages.push({Name:'undici',Version:'6.29.0',FilePath:'app/node_modules/undici/package.json'});
   duplicate.Results[1].Vulnerabilities.push({...duplicate.Results[1].Vulnerabilities[0],PkgPath:'app/node_modules/undici/package.json'});
   const result=assessTrivy(duplicate,'builder',exceptionPolicy);
-  assert.equal(result.approvedHighCount,3);assert.equal(result.unapprovedHighCount,1);assert.equal(result.blocked,true);
+  assert.equal(result.approvedHighCount,3);assert.equal(result.unapprovedHighCount,1);assert.equal(result.advisoryHighCount,4);assert.equal(result.blocked,false);
 });
 
 test('every builder CRITICAL or secret blocks even when all three HIGH exceptions match',()=>{
@@ -245,7 +245,7 @@ test('missing review metadata, malformed policies, wildcards and duplicate excep
   const missing={...exceptionPolicy.exceptions[0]};delete missing.reviewReference;
   invalid.push({...exceptionPolicy,exceptions:[missing]}, {...exceptionPolicy,exceptions:[exceptionPolicy.exceptions[0],exceptionPolicy.exceptions[0]]});
   for(const policy of invalid)assert.throws(()=>assessTrivy(reviewedBuilder(),'builder',policy));
-  assert.equal(assessTrivy(reviewedBuilder(),'builder',{schemaVersion:1,exceptions:[]}).blocked,true);
+  assert.equal(assessTrivy(reviewedBuilder(),'builder',{schemaVersion:1,exceptions:[]}).blocked,false);
 });
 
 test('image gate retains lower findings and rejects high/critical without filtering unfixed findings',()=>{
@@ -315,14 +315,14 @@ test('duplicate or contradictory package coverage is rejected',()=>{
   const g=builder();g.Results.push(structuredClone(g.Results[1]));assert.throws(()=>assessTrivy(g,'builder'));
 });
 
-test('malformed findings never produce a passing decision and lower-case high still blocks',()=>{
+test('malformed findings fail closed and lower-case builder HIGH stays advisory',()=>{
   for(const Vulnerabilities of [{},[{}],[{Severity:'unrecognized',VulnerabilityID:'CVE-fixture'}],[{Severity:'LOW',VulnerabilityID:''}]]) {
     const r=runtime();r.Results[0].Vulnerabilities=Vulnerabilities;assert.throws(()=>assessTrivy(r,'runtime'));
   }
   for(const Secrets of [{},[{}],[]]) {
     const r=runtime();r.Results.push({Target:'/fixture',Class:'secret',Secrets});assert.throws(()=>assessTrivy(r,'runtime'));
   }
-  const r=builder();r.Results[1].Vulnerabilities=[{VulnerabilityID:'CVE-fixture',Severity:'high'}];assert.equal(assessTrivy(r,'builder').blocked,true);
+  const r=builder();r.Results[1].Vulnerabilities=[{VulnerabilityID:'CVE-fixture',PkgName:'fixture',InstalledVersion:'1',Severity:'high'}];assert.equal(assessTrivy(r,'builder').blocked,false);
 });
 
 test('actual CI command requires both image roles and propagates coverage, severity and secret failures',async()=>{
@@ -341,14 +341,14 @@ test('actual CI command requires both image roles and propagates coverage, sever
     assert.equal(reviewed.approvedHighCount,3);assert.equal(reviewed.rawBlockingVulnerabilities,3);
     assert.equal(reviewed.results[1].vulnerabilities.length,3);
     for(const Severity of ['HIGH','CRITICAL']) {
-      const report=reviewedBuilder();report.Results[1].Vulnerabilities.push({VulnerabilityID:'CVE-2099-99999',PkgName:'fixture',Severity});
-      await writeFile(paths[2],JSON.stringify(report));assert.notEqual(run().status,0);
+      const report=reviewedBuilder();report.Results[1].Vulnerabilities.push({VulnerabilityID:'CVE-2099-99999',PkgName:'fixture',InstalledVersion:'1',Severity});
+      await writeFile(paths[2],JSON.stringify(report));assert.equal(run().status===0,Severity==='HIGH');
     }
     for(const r of [{...builder(),Results:[]},runtime()]) {
       await writeFile(paths[2],JSON.stringify(r));assert.notEqual(run().status,0);
     }
-    const high=builder();high.Results[1].Vulnerabilities=[{VulnerabilityID:'CVE-fixture',Severity:'HIGH'}];
-    await writeFile(paths[2],JSON.stringify(high));assert.notEqual(run().status,0);
+    const high=builder();high.Results[1].Vulnerabilities=[{VulnerabilityID:'CVE-fixture',PkgName:'fixture',InstalledVersion:'1',Severity:'HIGH'}];
+    await writeFile(paths[2],JSON.stringify(high));assert.equal(run().status,0);
     await writeFile(paths[2],JSON.stringify(builder()));
     const secret=runtime();secret.Results.push({Target:'/fixture',Class:'secret',Secrets:[{RuleID:'fixture',Match:'never-log-fixture'}]});
     await writeFile(paths[0],JSON.stringify(secret));const blocked=run();assert.notEqual(blocked.status,0);
@@ -386,4 +386,18 @@ test('npm audit gate includes development findings and preserves lower advisory 
     const result=assessNpm({auditReportVersion:2,metadata:{vulnerabilities:{low:1,moderate:1,high,critical}},vulnerabilities:{fixture:{name:'fixture',isDirect:false,severity:critical?'critical':high?'high':'moderate'}}});
     assert.equal(result.blocked,high+critical>0);assert.equal(result.counts.low,1);
   }
+});
+
+test('builder HIGH-only evidence remains visible and advisory; runtime thresholds stay unchanged',()=>{
+  for(const severity of ['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'])for(const role of ['runtime','builder']) {
+    const raw=role==='runtime'?runtime():builder();raw.Results[0].Vulnerabilities=[{VulnerabilityID:'CVE-2099-12345',PkgName:'fixture',InstalledVersion:'1',FixedVersion:'2',Severity:severity}];
+    const summary=assessTrivy(raw,role,exceptionPolicy);assert.equal(summary.blocked,severity==='CRITICAL'||role==='runtime'&&severity==='HIGH');
+    assert.equal(summary.results[0].vulnerabilities[0].severity,severity);
+    if(role==='builder'&&severity==='HIGH'){validateBuilderAcceptance(summary,exceptionPolicy);assert.equal(summary.advisoryHighCount,1);const text=securitySummary({builder:summary},null,{},['builder']);assert.match(text,/advisory builder HIGH/);assert.doesNotMatch(text,/approved builder occurrence/);}
+  }
+});
+
+test('advisory builder HIGH does not excuse malformed identity or historical metadata',()=>{
+  for(const key of ['PkgName','InstalledVersion']){const raw=builder();raw.Results[0].Vulnerabilities=[{VulnerabilityID:'CVE-2099-12345',Severity:'HIGH',PkgName:'fixture',InstalledVersion:'1'}];delete raw.Results[0].Vulnerabilities[0][key];assert.throws(()=>assessTrivy(raw,'builder'));}
+  const summary=assessTrivy(reviewedBuilder(),'builder',exceptionPolicy);delete summary.advisoryHighCount;assert.throws(()=>validateBuilderAcceptance(summary,exceptionPolicy));
 });
