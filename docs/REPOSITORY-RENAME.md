@@ -42,4 +42,4 @@ Copy `zevyrn.env.example` for the new `ZEVYRN_*` settings. New files accept lega
 variable fallbacks, but do not provide old Compose service-name aliases.
 Existing installations should follow the [legacy update path](../INSTALLATION.md#existing-installations)
 without renaming projects, services, networks, volumes, routes or hostnames.
-This local v1.2.0 preparation does not change historical v1.1.0 releases.
+The historical v1.2.0 preparation did not change the v1.1.0 release.
