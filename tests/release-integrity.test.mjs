@@ -87,16 +87,18 @@ async function bootstrapSealFixture({original=false,change=()=>{}}={}){
     bytes=Buffer.isBuffer(bytes)?bytes:Buffer.from(JSON.stringify(bytes));const digest='sha256:'+hash(bytes);
     members.set('blobs/sha256/'+digest.slice(7),bytes);return {mediaType,digest,size:bytes.length};
   };
-  const layers=[Buffer.alloc(1024),Buffer.alloc(2048)],c=config();c.config.Labels['org.opencontainers.image.revision']=target.sourceCommit;c.rootfs.diff_ids=layers.map(b=>'sha256:'+hash(b));
+  const layers=[Buffer.alloc(1024),Buffer.alloc(2048)],c=config(target.version);c.config.Labels['org.opencontainers.image.revision']=target.sourceCommit;c.rootfs.diff_ids=layers.map(b=>'sha256:'+hash(b));
   const descriptor={...store({schemaVersion:2,mediaType:mt,config:store(c,ct),layers:layers.map(b=>store(gzipSync(b),'application/vnd.oci.image.layer.v1.tar+gzip'))},mt),platform:{os:'linux',architecture:'amd64'}};
   const index={schemaVersion:2,mediaType:it,manifests:[descriptor]};members.set('index.json',Buffer.from(JSON.stringify(index)));members.set('oci-layout',Buffer.from('{"imageLayoutVersion":"1.0.0"}'));
   Object.assign(target,{indexDigest:'sha256:'+hash(members.get('index.json')),platformDigest:descriptor.digest,configDigest:JSON.parse(members.get('blobs/sha256/'+descriptor.digest.slice(7))).config.digest});
   for(const [name,bytes]of members)writeFileSync(join(archiveRoot,name),bytes);
   const archive=join(packet,'runtime/archive.oci.tar'),tar=spawnSync('tar',['-cf',archive,'-C',archiveRoot,...members.keys()],{encoding:'utf8'});assert.equal(tar.status,0,tar.stderr);
-  const identity={...await inspectArchive(archive,target.sourceCommit),sourceTree:'27d9df1e244f5f25ac37ea25d0602af97f65c4c3'};
+  const identity={...await inspectArchive(archive,target.sourceCommit,target.version),sourceTree:'27d9df1e244f5f25ac37ea25d0602af97f65c4c3'};
   const main=mainReleaseFixture(),selection={...main.check(),sourceCIRun:42,sourceCIAttempt:2},env={...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true',QUALITY_RUN_ID:'42'};
   const bootstrapRun={id:90,run_attempt:1,workflow_id:72,path:'.github/workflows/release.yml',head_sha:source,head_branch:'main',event:'workflow_dispatch',repository:{id:repositoryId},head_repository:{id:repositoryId},status:'in_progress',conclusion:null,run_started_at:new Date(now-300000).toISOString()};
-  const entry={...bootstrapEntry(env,source,tree,true),workflowId:72,startedAt:bootstrapRun.run_started_at},context={entry,selection,target,historicalPromotionRenewed:false};
+  // Construct historical context with the explicit fixed version. The copied
+  // production module below still executes its unchanged v1.2.4 bootstrap guard.
+  const entry={...combinedEntry({...env,RELEASE_OPERATION:'verify'},source,tree,true,target.version),operation:'bootstrap-latest',workflowId:72,startedAt:bootstrapRun.run_started_at},context={entry,selection,target,historicalPromotionRenewed:false};
   const api={
     'branches/main':{commit:{sha:source}},'actions/workflows/release.yml':{id:72,path:'.github/workflows/release.yml',state:'active'},
     'actions/workflows/quality-security.yml':main.workflow,[`git/commits/${source}`]:main.sourceInfo,
@@ -108,7 +110,7 @@ async function bootstrapSealFixture({original=false,change=()=>{}}={}){
   };
   const runtime={imageID:identity.configDigest,blocked:false,blockingVulnerabilities:0,secrets:0,results:[{type:'alpine',secrets:[],vulnerabilities:[]}]};
   const scan={...identity,scanArchiveSHA256:'c'.repeat(64),runtimeImageID:identity.configDigest,scanners:['vuln','secret'],imageConfigScanners:['secret']},scanner=evidenceFixture().evidence.scanner;
-  const sourceFiles={...versionFixture(),'scripts/ci-builder-exceptions.json':readFileSync(new URL('../scripts/ci-builder-exceptions.json',import.meta.url),'utf8')};
+  const sourceFiles={...versionFixture(target.version),'scripts/ci-builder-exceptions.json':readFileSync(new URL('../scripts/ci-builder-exceptions.json',import.meta.url),'utf8')};
   const state={root,packet,identity,context,api,env,runtime,scan,scanner,sourceFiles};change(state);
   for(const [name,value]of Object.entries({'runtime/identity.json':identity,'selection.json':context,'runtime-scan.json':runtime,'release-scan-identity.json':scan,'scanner-version.json':scanner}))writeFileSync(join(packet,name),JSON.stringify(value));
   if(state.missingFile)renameSync(join(packet,state.missingFile),join(root,'missing-evidence.json'));
@@ -128,7 +130,14 @@ const state=JSON.parse(readFileSync(process.argv[1])),real=cp.spawnSync,tooling=
 cp.spawnSync=(program,args,options)=>{calls.push({program,args});let output;if(program==='gh'){assert.equal(args[0],'api');assert.equal(args.length,2);const path=args[1].replace(${JSON.stringify('repos/'+repository+'/')},'');assert(Object.hasOwn(state.api,path),'Unexpected fixture API '+path);output=JSON.stringify(state.api[path]);}
 else if(program==='git'){if(args[0]==='-C')args=args.slice(2);if(args.join(' ')==='rev-parse HEAD')output=tooling;else if(args.join(' ')==='rev-parse HEAD^{tree}')output=${JSON.stringify(tree)};else if(args[0]==='merge-base'){assert.deepEqual(args,['merge-base','--is-ancestor',tooling,'origin/main']);output='';}else if(args[0]==='show'){const [revision,...name]=args[1].split(':');assert([tooling,target.sourceCommit].includes(revision));assert(Object.hasOwn(state.sourceFiles,name.join(':')));output=state.sourceFiles[name.join(':')];}else{assert.deepEqual(args,['ls-remote','--exit-code','origin','refs/tags/v1.2.4','refs/tags/v1.2.4^{}']);output=target.sourceCommit+'\\trefs/tags/v1.2.4\\n';}}
 else{assert.equal(program,'tar');assert(['-tf','-xOf'].includes(args[0]));return real(program,args,options);}return {status:0,stdout:Buffer.from(output),stderr:Buffer.alloc(0)};};syncBuiltinESMExports();
-try{const m=await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)});await m.bootstrapSeal(state.packet,process.argv[2]==='revalidate');writeFileSync(state.root+'/result.json',JSON.stringify({ok:true,calls}));}catch(e){writeFileSync(state.root+'/result.json',JSON.stringify({ok:false,code:e.code,diagnostic:(await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)})).diagnosticCode(e),message:e.message,stack:e.stack,calls}));process.exitCode=1;}`;
+try{const m=await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)});
+// Retain positive and context-negative coverage under actual fixed historical
+// metadata, even when the parent test module uses newer candidate tooling.
+const guardEnv=${JSON.stringify({...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true'})};
+assert.equal(m.bootstrapEntry(guardEnv,tooling,${JSON.stringify(tree)},true).operation,'bootstrap-latest');
+for(const changes of [{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_EVENT_NAME:'push'},{RELEASE_OPERATION:'verify'},{RELEASE_OPERATION:'release'},{GITHUB_REF:'refs/tags/v1.2.4'},{GITHUB_WORKFLOW_SHA:${JSON.stringify(tree)}},{GITHUB_SHA:${JSON.stringify(tree)}},{LIVE_PUBLICATION_ENABLED:'false'}])assert.throws(()=>m.bootstrapEntry({...guardEnv,...changes},tooling,${JSON.stringify(tree)},true));
+assert.throws(()=>m.bootstrapEntry(guardEnv,tooling,${JSON.stringify(tree)},false));
+await m.bootstrapSeal(state.packet,process.argv[2]==='revalidate');writeFileSync(state.root+'/result.json',JSON.stringify({ok:true,calls}));}catch(e){writeFileSync(state.root+'/result.json',JSON.stringify({ok:false,code:e.code,diagnostic:(await import(${JSON.stringify(pathToFileURL(join(scripts,'release-integrity.mjs')).href)})).diagnosticCode(e),message:e.message,stack:e.stack,calls}));process.exitCode=1;}`;
   const stateFile=join(root,'fixture.json');writeFileSync(stateFile,JSON.stringify(state));
   const run=(revalidate=false)=>{const child=spawnSync(process.execPath,['--input-type=module','-e',runner,stateFile,revalidate?'revalidate':'seal'],{encoding:'utf8',env:{...process.env,GH_TOKEN:'',GITHUB_TOKEN:''}});assert(existsSync(join(root,'result.json')),child.stderr);return {...JSON.parse(readFileSync(join(root,'result.json'))),status:child.status};};
   return {root,packet,identity,context,target,run,read:name=>JSON.parse(readFileSync(join(packet,name))),write:(name,value)=>writeFileSync(join(packet,name),JSON.stringify(value))};
@@ -176,7 +185,8 @@ test('bootstrap freshness is new runtime/current tooling evidence, never renewal
   assert.throws(()=>validatePacketPurpose(f.receipt,{purpose:'release',pullRequest:null}));
 });
 test('bootstrap entry rejects PR, verification-only, tag, changed tooling and unapproved publication contexts',()=>{
-  const env={...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true'};assert.equal(bootstrapEntry(env,source,tree,true).operation,'bootstrap-latest');
+  const env={...releaseEntryFixture(),RELEASE_OPERATION:'bootstrap-latest',LIVE_PUBLICATION_ENABLED:'true'};if(version==='1.2.4') assert.equal(bootstrapEntry(env,source,tree,true).operation,'bootstrap-latest');
+  else assert.throws(()=>bootstrapEntry(env,source,tree,true),/Bootstrap is restricted to the reviewed 1.2.4 tooling version/);
   for(const change of [e=>e.GITHUB_EVENT_NAME='pull_request',e=>e.GITHUB_EVENT_NAME='push',e=>e.RELEASE_OPERATION='verify',e=>e.RELEASE_OPERATION='release',e=>e.GITHUB_REF='refs/tags/v1.2.4',e=>e.GITHUB_WORKFLOW_SHA=tree,e=>e.GITHUB_SHA=tree,e=>e.LIVE_PUBLICATION_ENABLED='false']){const x=clone(env);change(x);assert.throws(()=>bootstrapEntry(x,source,tree,true));}
   assert.throws(()=>bootstrapEntry(env,source,tree,false));
 });
@@ -205,7 +215,7 @@ test('actual latest registry reader authenticates paginated identity and rejects
 // one missing file in an otherwise intended source checkout.
 const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
 function monitorFixture(changeConfig=()=>{}) {
-  const c=config();changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
+  const c=config(bootstrapTarget().version);changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
   const manifest=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:mt,config:{mediaType:ct,digest:'sha256:'+hash(configBytes),size:configBytes.length},layers:[{mediaType:'application/vnd.oci.image.layer.v1.tar+gzip',digest:sha,size:10}]}));
   const index=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:it,manifests:[{mediaType:mt,digest:'sha256:'+hash(manifest),size:manifest.length,platform:{os:'linux',architecture:'amd64'}}]}));
   const target={image:'ghcr.io/thestateofwhere/zevyrn',version:'1.2.4',sourceCommit:source,indexDigest:'sha256:'+hash(index),platform:'linux/amd64',platformDigest:'sha256:'+hash(manifest),configDigest:'sha256:'+hash(configBytes)};
@@ -344,7 +354,7 @@ test('retained assets and manifest remain bound before browser qualification and
   writeFileSync(path,JSON.stringify(runtime.files));writeFileSync(join(f.runtime,'index.html'),'application fixture');mkdirSync(join(f.runtime,'unexpected-empty'));await assert.rejects(verifyRetainedAssets(f.root,identity));
 });
 const mt='application/vnd.oci.image.manifest.v1+json',it='application/vnd.oci.image.index.v1+json',ct='application/vnd.oci.image.config.v1+json';
-function config(){return {os:'linux',architecture:'amd64',rootfs:{type:'layers',diff_ids:[sha]},config:{User:'10001:10001',WorkingDir:'/',StopSignal:'SIGQUIT',Entrypoint:['nginx'],Cmd:['-g','daemon off;'],ExposedPorts:{'8080/tcp':{}},Healthcheck:{Test:['CMD-SHELL','wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1'],Interval:30000000000,Timeout:3000000000,StartPeriod:10000000000,Retries:3},Env:['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.8','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'],Labels:{'org.opencontainers.image.version':'1.2.4','org.opencontainers.image.revision':source,'org.opencontainers.image.source':'https://github.com/'+repository}}};}
+function config(expectedVersion=version){return {os:'linux',architecture:'amd64',rootfs:{type:'layers',diff_ids:[sha]},config:{User:'10001:10001',WorkingDir:'/',StopSignal:'SIGQUIT',Entrypoint:['nginx'],Cmd:['-g','daemon off;'],ExposedPorts:{'8080/tcp':{}},Healthcheck:{Test:['CMD-SHELL','wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1'],Interval:30000000000,Timeout:3000000000,StartPeriod:10000000000,Retries:3},Env:['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.8','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'],Labels:{'org.opencontainers.image.version':expectedVersion,'org.opencontainers.image.revision':source,'org.opencontainers.image.source':'https://github.com/'+repository}}};}
 function graph(change=()=>{},attest=true){
   const members=new Map(),store=(value,mediaType)=>{const bytes=Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value));const digest='sha256:'+hash(bytes);members.set('blobs/sha256/'+digest.slice(7),bytes);return {mediaType,digest,size:bytes.length};};
   const c=config(),s={_type:'https://in-toto.io/Statement/v1',predicateType:'https://slsa.dev/provenance/v1',subject:[],predicate:{}};
@@ -361,9 +371,9 @@ function graph(change=()=>{},attest=true){
   const check=()=>inspectGraph(name=>{assert(members.has(name));return members.get(name);},names,source);
   check.members=members;return check;
 }
-test('OCI graph accepts only one runtime and recognized subject-bound provenance, including no-attestation case',()=>{assert.equal(graph()().version,'1.2.4');assert.equal(graph(()=>{},false)().version,'1.2.4');});
+test('OCI graph accepts only one runtime and recognized subject-bound provenance, including no-attestation case',()=>{assert.equal(graph()().version,version);assert.equal(graph(()=>{},false)().version,version);});
 test('OCI graph separately accepts documented legacy image and OCI artifact attestation configurations',()=>{
-  assert.equal(graph()().version,'1.2.4');assert.equal(graph(m=>m.artifact=true)().version,'1.2.4');
+  assert.equal(graph()().version,version);assert.equal(graph(m=>m.artifact=true)().version,version);
 });
 const rejectsCode=(operation,code)=>assert.throws(operation,error=>diagnosticCode(error)===code);
 test('attestation config rejects wrong media types, hybrid formats, bad content and artifact types',()=>{
@@ -577,7 +587,7 @@ test('combined-resolve uses the tested automatic entry point and current API sel
 test('read-only dispatch cannot request publication; tag publication requires the literal migration activation',()=>{
   const env=releaseEntryFixture();assert.equal(combinedEntry(env,source,tree,true).publish,false);
   assert.equal(combinedEntry({...env,LIVE_PUBLICATION_ENABLED:'true'},source,tree,true).publish,false);
-  const tag={...env,GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/tags/v1.2.4',GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/tags/v1.2.4`};
+  const tag={...env,GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/tags/v'+version,GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/tags/v${version}`};
   assert.throws(()=>combinedEntry(tag,source,tree,true),/disabled/);assert.equal(combinedEntry({...tag,LIVE_PUBLICATION_ENABLED:'true'},source,tree,true).publish,true);
   const recovery={...tag,GITHUB_EVENT_NAME:'workflow_dispatch',RELEASE_OPERATION:'release'};
   assert.throws(()=>combinedEntry(recovery,source,tree,true),/disabled/);
@@ -600,22 +610,22 @@ test('combined in-progress run accepts only successful read-only jobs from its o
   const jobs={total_count:2,jobs:['resolve','qualify'].map(name=>({name,run_id:90,run_attempt:1,status:'completed',conclusion:'success'}))};
   validateCombinedPhase(info,jobs,entry);
   for(const event of ['push','workflow_dispatch']){
-    const live={...entry,publish:true,event,operation:'release',ref:'refs/tags/v1.2.4'};
-    validateCombinedPhase({...info,event,head_branch:'v1.2.4'},jobs,live);
+    const live={...entry,publish:true,event,operation:'release',ref:'refs/tags/v'+version};
+    validateCombinedPhase({...info,event,head_branch:'v'+version},jobs,live);
   }
   for(const outcome of ['failure','cancelled','skipped',null])for(const name of ['resolve','qualify']){const j=clone(jobs);j.jobs.find(j=>j.name===name).conclusion=outcome;assert.throws(()=>validateCombinedPhase(info,j,entry));}
   for(const change of [j=>j.jobs.pop(),j=>j.jobs[1].run_attempt++,j=>j.jobs[1].run_id++,j=>j.jobs[1].name='publish']){const j=clone(jobs);change(j);j.total_count=j.jobs.length;assert.throws(()=>validateCombinedPhase(info,j,entry));}
   for(const change of [r=>r.run_attempt++,r=>r.workflow_id++,r=>r.head_sha=tree,r=>r.conclusion='cancelled']){const r=clone(info);change(r);assert.throws(()=>validateCombinedPhase(r,jobs,entry));}
 });
 test('separate verification receipt cannot relabel original quality evidence or become promotable',()=>{
-  const selection=mainReleaseFixture().check(),entry={...combinedEntry(releaseEntryFixture(),source,tree,true),startedAt:new Date(now-100000).toISOString()},identity=evidenceFixture().identity,files={'runtime/quality.json':'a'.repeat(64)},scanner=evidenceFixture().evidence.scanner;
-  const receipt={schemaVersion:1,version:'1.2.4',purpose:'verification',promotionEligible:false,entry,upstream:selection,qualifiedAt:now,archiveSHA256:identity.archiveSHA256,indexDigest:identity.indexDigest,files};
+  const selection=mainReleaseFixture().check(),entry={...combinedEntry(releaseEntryFixture(),source,tree,true),startedAt:new Date(now-100000).toISOString()},identity={...evidenceFixture().identity,version},files={'runtime/quality.json':'a'.repeat(64)},scanner=evidenceFixture().evidence.scanner;
+  const receipt={schemaVersion:1,version,purpose:'verification',promotionEligible:false,entry,upstream:selection,qualifiedAt:now,archiveSHA256:identity.archiveSHA256,indexDigest:identity.indexDigest,files};
   validateReleaseReceipt(receipt,entry,selection,identity,files,scanner,now);
   for(const change of [r=>r.promotionEligible=true,r=>r.purpose='release',r=>r.upstream.sourceTree=source,r=>r.upstream.workflowRevision=tree,r=>r.upstream.artifacts.builder.id++,r=>r.archiveSHA256='f'.repeat(64),r=>r.indexDigest=sha256Other(),r=>r.files['runtime/quality.json']='e'.repeat(64),r=>r.entry.runAttempt++]){
     const r=clone(receipt);change(r);assert.throws(()=>validateReleaseReceipt(r,entry,selection,identity,files,scanner,now));
   }
   const oldSelection={...selection,createdAt:new Date(now-86400001).toISOString()};assert.throws(()=>validateReleaseReceipt({...receipt,upstream:oldSelection},entry,oldSelection,identity,files,scanner,now),/expired/);
-  const live={...combinedEntry({...releaseEntryFixture(),GITHUB_REF:'refs/tags/v1.2.4',GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/tags/v1.2.4`,RELEASE_OPERATION:'release',LIVE_PUBLICATION_ENABLED:'true'},source,tree,true),startedAt:entry.startedAt},release={...receipt,purpose:'release',promotionEligible:true,entry:live};validateReleaseReceipt(release,live,selection,identity,files,scanner,now);
+  const live={...combinedEntry({...releaseEntryFixture(),GITHUB_REF:'refs/tags/v'+version,GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/tags/v${version}`,RELEASE_OPERATION:'release',LIVE_PUBLICATION_ENABLED:'true'},source,tree,true),startedAt:entry.startedAt},release={...receipt,purpose:'release',promotionEligible:true,entry:live};validateReleaseReceipt(release,live,selection,identity,files,scanner,now);
   assert.throws(()=>validateReleaseReceipt(release,live,selection,identity,files,scanner,now+86400001));
 });
 test('builder reference binds config, OCI/archive, source/tree, run/attempt and exact artifact ID/checksum',()=>{
@@ -627,7 +637,7 @@ test('builder reference binds config, OCI/archive, source/tree, run/attempt and 
 });
 test('existing version collision always stops, including when a different digest might replace it',()=>{
   validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:['1.2.2']});
-  assert.throws(()=>validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:['1.2.4']}),/already exists/);
+  assert.throws(()=>validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:[version]}),/already exists/);
 });
 function builderGraphFixture(change=()=>{},options={}){
   const layers=options.layers??[Buffer.from('builder filesystem fixture')],layer=layers[0],c={os:'linux',architecture:'amd64',config:{User:'',Env:['NODE_VERSION=24.22.1']},rootfs:{type:'layers',diff_ids:layers.map(bytes=>'sha256:'+hash(bytes))}};change(c);
@@ -1162,14 +1172,31 @@ test('generic release source tags and entries never trust inputs, overrides or m
     assert.throws(()=>combinedEntry(env,tree,tree,true,expected));assert.throws(()=>combinedEntry(env,source,tree,false,expected));
   }
 });
-test('source version reader ignores cwd and environment and rechecks exact Git source',sourceCheckoutOnly,()=>{
+function sourceVersionFixture(){
+  const root=mkdtempSync(join(tmpdir(),'zevyrn-source-version-'));
+  cpSync(new URL('../scripts/',import.meta.url),join(root,'scripts'),{recursive:true});
+  for(const name of versionMetadataFiles){mkdirSync(join(root,name,'..'),{recursive:true});writeFileSync(join(root,name),readFileSync(new URL('../'+name,import.meta.url)));}
+  const git=(args,input)=>{const r=spawnSync('git',args,{cwd:root,input,encoding:'utf8',env:{...process.env,GIT_AUTHOR_NAME:'Zevyrn test fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Zevyrn test fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  git(['init','--quiet']);
+  const entries={};
+  for(const name of versionMetadataFiles){const parts=name.split('/');let node=entries;for(const part of parts.slice(0,-1))node=node[part]??={};node[parts.at(-1)]=git(['hash-object','-w','--stdin'],readFileSync(join(root,name)));}
+  const treeOf=node=>git(['mktree'],Object.entries(node).sort(([a],[b])=>a.localeCompare(b)).map(([name,value])=>typeof value==='string'?'100644 blob '+value+'\t'+name+'\n':'040000 tree '+treeOf(value)+'\t'+name+'\n').join(''));
+  const revision=git(['commit-tree',treeOf(entries),'-m','Independent current source-version fixture']);git(['update-ref','HEAD',revision]);
+  return {root,revision,script:join(root,'scripts/release-integrity.mjs')};
+}
+
+test('source version reader ignores cwd and environment and rechecks exact Git source',sourceCheckoutOnly,async t=>{
+  const fixture=sourceVersionFixture();t.after(()=>rm(fixture.root,{recursive:true,force:true}));
   const root=new URL('..',import.meta.url),actual=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});assert.equal(actual.status,0,actual.stderr);const revision=actual.stdout.trim();
-  assert.equal(reviewedVersion(revision),version);assert.throws(()=>reviewedVersion(source),/Wrong checked-out/);
-  const result=spawnSync(process.execPath,[new URL('../scripts/release-integrity.mjs',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),'source-version'],{cwd:tmpdir(),env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),version);
+  const committed=JSON.parse(spawnSync('git',['show',revision+':package.json'],{cwd:root,encoding:'utf8'}).stdout).version;
+  if(committed===version)assert.equal(reviewedVersion(revision),version);
+  else assert.throws(()=>reviewedVersion(revision),/Loaded source version differs from authenticated source/);
+  assert.throws(()=>reviewedVersion(source),/Wrong checked-out/);
+  const result=spawnSync(process.execPath,[fixture.script,'source-version'],{cwd:tmpdir(),env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});assert.equal(result.status,0,result.stderr);assert.equal(result.stdout.trim(),version);
 });
 
 test('source version CLI authenticates its own repository from four caller directories and fails closed on unavailable identity',sourceCheckoutOnly,t=>{
-  const root=new URL('..',import.meta.url),script=new URL('../scripts/release-integrity.mjs',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1');
+  const fixture=sourceVersionFixture(),root=fixture.root,script=fixture.script;t.after(()=>rm(root,{recursive:true,force:true}));
   const temporary=mkdtempSync(join(tmpdir(),'zevyrn-version-cwd-')),unrelated=join(temporary,'unrelated'),foreign=join(temporary,'foreign.git');mkdirSync(unrelated);
   const git=(args,cwd=root,env=process.env)=>{const result=spawnSync('git',args,{cwd,env,encoding:'utf8'});assert.equal(result.status,0,result.stderr);return result.stdout.trim();};
   const intended=git(['rev-parse','HEAD']);
@@ -1180,7 +1207,7 @@ test('source version CLI authenticates its own repository from four caller direc
   assert.equal(git(['rev-parse','HEAD'],foreign),other);
   assert.equal(git(['rev-list','--count','HEAD'],foreign),'1');
   t.diagnostic('Independent foreign HEAD='+other+'; intended HEAD='+intended);
-  for(const [label,cwd] of [['repository root',root],['nested directory',new URL('../scripts/',import.meta.url)],['non-Git directory',unrelated],['different Git repository',foreign]]){
+  for(const [label,cwd] of [['repository root',root],['nested directory',join(root,'scripts')],['non-Git directory',unrelated],['different Git repository',foreign]]){
     const result=spawnSync(process.execPath,[script,'source-version'],{cwd,env:{...process.env,VERSION:'9.9.9',RELEASE_VERSION:'9.9.9',INPUT_VERSION:'9.9.9'},encoding:'utf8'});
     assert.equal(result.status,0,label+': '+result.stderr);assert.equal(result.stdout.trim(),version,label);t.diagnostic(label+': intended source version '+version);
   }

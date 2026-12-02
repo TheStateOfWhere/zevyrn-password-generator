@@ -30,7 +30,9 @@ RUN apk add --no-cache --upgrade \
     'libx11>=1.8.14-r0' 'brotli-libs>=1.2.1-r0' \
     'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' \
     'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' \
-    'libxml2>=2.13.9-r3'
+    'libxml2>=2.13.9-r3' \
+    'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY --from=build --chown=10001:10001 /app/dist /usr/share/nginx/html
 
@@ -46,7 +48,7 @@ WORKDIR /
 STOPSIGNAL SIGQUIT
 LABEL maintainer="NGINX Docker Maintainers <docker-maint@nginx.com>" \
       org.opencontainers.image.title="Zevyrn" \
-      org.opencontainers.image.version="1.2.4" \
+      org.opencontainers.image.version="1.2.5" \
       org.opencontainers.image.description="Browser-only password generator with local validation and no password storage"
 USER 10001:10001
 EXPOSE 8080

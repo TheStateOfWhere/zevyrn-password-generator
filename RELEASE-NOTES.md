@@ -1,3 +1,15 @@
+# v1.2.5 — Pending security maintenance
+
+Candidate only; image qualification and publication are pending.
+
+- Targeted OpenSSL package floors: libcrypto3, libssl3 and openssl >= 3.5.10-r0.
+- Targeted BusyBox package floors: busybox, busybox-binsh and ssl_client >= 1.37.0-r32.
+- Addresses the runtime maintenance work identified by published-image monitoring
+  (four HIGH findings across two OpenSSL CVEs in libcrypto3 and libssl3).
+  Remediation is not yet established: actual installed packages and fresh image
+  vulnerability and secret scans must pass subsequent qualification.
+- No intended application functionality, UI or deployment requirement changes.
+
 # Distribution status — November 30, 2026
 
 Docker images and Git source tags for v1.2.3 and v1.2.4 were already published.

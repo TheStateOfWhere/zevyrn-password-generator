@@ -344,19 +344,19 @@ test('activated publication condition rejects inconsistent resolver outputs outs
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(await read('.github/workflows/release.yml')),job=w.jobs.publish;
   assert.doesNotMatch(job.if,/^\$\{\{\s*false\s*&&/);assert.equal(w.env.LIVE_PUBLICATION_ENABLED,'true');
   const cases=[
-    ['version-tag push',publicationContext('push','refs/tags/v1.2.4'),true],
-    ['manual release',publicationContext('workflow_dispatch','refs/tags/v1.2.4','release'),true],
+    ['version-tag push',publicationContext('push','refs/tags/v'+version),true],
+    ['manual release',publicationContext('workflow_dispatch','refs/tags/v'+version,'release'),true],
     ['manual verification',publicationContext('workflow_dispatch','refs/heads/main','verify'),false],
     ['main push',publicationContext('push','refs/heads/main'),false],
     ['pull request',publicationContext('pull_request','refs/pull/4/merge'),false],
-    ['verification from tag',publicationContext('workflow_dispatch','refs/tags/v1.2.4','verify'),false],
+    ['verification from tag',publicationContext('workflow_dispatch','refs/tags/v'+version,'verify'),false],
     ['release from main',publicationContext('workflow_dispatch','refs/heads/main','release'),false],
     ['previous tag',publicationContext('push','refs/tags/v1.2.3'),false],
-    ['future tag',publicationContext('push','refs/tags/v1.2.5'),false],
-    ['lookalike tag',publicationContext('push','refs/tags/v1.2.4-rc1'),false],
-    ['PR with tag ref',publicationContext('pull_request','refs/tags/v1.2.4','release'),false],
-    ['schedule with tag ref',publicationContext('schedule','refs/tags/v1.2.4','release'),false],
-    ['missing manual operation',publicationContext('workflow_dispatch','refs/tags/v1.2.4'),false]
+    ['future tag',publicationContext('push','refs/tags/v9.9.9'),false],
+    ['lookalike tag',publicationContext('push','refs/tags/v'+version+'-rc1'),false],
+    ['PR with tag ref',publicationContext('pull_request','refs/tags/v'+version,'release'),false],
+    ['schedule with tag ref',publicationContext('schedule','refs/tags/v'+version,'release'),false],
+    ['missing manual operation',publicationContext('workflow_dispatch','refs/tags/v'+version),false]
   ];
   // Evaluate the actual parsed job expression, with GitHub's implicit successful
   // needs requirement. A forged resolver output cannot change event/ref/mode.
@@ -372,9 +372,9 @@ test('activated publication condition rejects inconsistent resolver outputs outs
     ]){const changed=structuredClone(context);override(changed);assert.equal(locallyEligible(job,changed),eligible,name+' runtime override');}
     for(const dependency of ['resolve','qualify'])for(const outcome of ['failure','cancelled','skipped','in_progress',undefined]){const changed=structuredClone(context);changed.needs[dependency].result=outcome;assert.equal(locallyEligible(job,changed),false,name+' incomplete '+dependency);}
   }
-  for(const output of ['',false,true,'false','TRUE',"true' || true"]){const c=publicationContext('push','refs/tags/v1.2.4');c.needs.resolve.outputs.publish=output;assert.equal(locallyEligible(job,c),false);}
-  const noOutput=publicationContext('push','refs/tags/v1.2.4');delete noOutput.needs.resolve.outputs.publish;assert.equal(locallyEligible(job,noOutput),false);
-  const noDependency=publicationContext('push','refs/tags/v1.2.4');delete noDependency.needs.qualify;assert.equal(locallyEligible(job,noDependency),false);
+  for(const output of ['',false,true,'false','TRUE',"true' || true"]){const c=publicationContext('push','refs/tags/v'+version);c.needs.resolve.outputs.publish=output;assert.equal(locallyEligible(job,c),false);}
+  const noOutput=publicationContext('push','refs/tags/v'+version);delete noOutput.needs.resolve.outputs.publish;assert.equal(locallyEligible(job,noOutput),false);
+  const noDependency=publicationContext('push','refs/tags/v'+version);delete noDependency.needs.qualify;assert.equal(locallyEligible(job,noDependency),false);
 });
 
 test('consumer success dependencies remain enforced and manual read-only qualification remains available', {skip:!existsSync('.github/workflows/release.yml')&&'Workflow contracts run on the source checkout'},async()=>{
@@ -534,7 +534,9 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
     "    'libx11>=1.8.14-r0' 'brotli-libs>=1.2.1-r0' \\",
     "    'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' \\",
     "    'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' \\",
-    "    'libxml2>=2.13.9-r3'",
+    "    'libxml2>=2.13.9-r3' \\",
+    "    'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \\",
+    "    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'",
   ].join('\n');
   const verify = text => {
     const stage = text.split(/^FROM nginx:[^\n]+ AS runtime-rootfs$/m)[1]?.split(/^FROM scratch AS runtime$/m)[0];
@@ -554,6 +556,12 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
       ['libxslt','1.1.43-r4','1.1.43-r3'],
       ['musl-utils','1.2.6-r3','1.2.6-r2'],
       ['libxml2','2.13.9-r3','2.13.9-r2'],
+      ["libcrypto3","3.5.10-r0","3.5.9-r2"],
+      ["libssl3","3.5.10-r0","3.5.9-r2"],
+      ["openssl","3.5.10-r0","3.5.9-r2"],
+      ["busybox","1.37.0-r32","1.37.0-r31"],
+      ["busybox-binsh","1.37.0-r32","1.37.0-r31"],
+      ["ssl_client","1.37.0-r32","1.37.0-r31"],
     ].flatMap(([name,minimum,older]) => {
       const constraint = "'"+name+'>='+minimum+"'";
       return ['',name,"'"+name+'>='+older+"'"].map(replacement => dockerfile.replace(constraint,replacement));
@@ -565,6 +573,24 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
     dockerfile.replace('--no-cache --upgrade', '--no-cache --upgrade --repository https://dl-cdn.alpinelinux.org/alpine/edge/main'),
     dockerfile.replace('--no-cache --upgrade', '--no-cache --upgrade --repositories-file /tmp/repositories'),
   ]) assert.throws(() => verify(changed));
+});
+
+test('hosted package checks retain Alpine-aware minimum comparison for every targeted package', sourceCheckoutOnly, async () => {
+  const workflow = await read('.github/workflows/quality-security.yml');
+  const floors = [["libexpat","2.10.0-r0"],["zlib","1.4-r0"],["libx11","1.8.14-r0"],["brotli-libs","1.2.1-r0"],["curl","8.23.0-r0"],["libcurl","8.23.0-r0"],["libxslt","1.1.43-r4"],["musl-utils","1.2.6-r3"],["libxml2","2.13.9-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r32"],["busybox-binsh","1.37.0-r32"],["ssl_client","1.37.0-r32"]];
+  const verify = text => {
+    const loop = text.match(/for spec in ([^;]+); do/)[1].split(/\s+/);
+    const inventory = text.split('apk info -v ')[1]?.split(' > ')[0].split(/\s+/);
+    for (const [name, minimum] of floors) assert(loop.includes(name+'='+minimum), name+' hosted floor');
+    for (const [name] of floors.slice(9)) assert(inventory.includes(name), name+' actual inventory');
+    assert(text.includes('apk version -t "$installed" "${spec#*=}"'));
+    assert(text.includes("[[ \"$comparison\" == '=' || \"$comparison\" == '>' ]]"));
+  };
+  verify(workflow);
+  for (const [name, minimum] of floors) {
+    for (const replacement of ['',name,name+'=0.0.0-r0']) assert.throws(() => verify(workflow.replace(name+'='+minimum,replacement)), name);
+  }
+  for (const [name] of floors.slice(9)) assert.throws(() => verify(workflow.replace(' '+name+' ', ' ')), name+' missing inventory');
 });
 
 test('fresh runtime configuration preserves pinned base environment and graceful stop semantics', async () => {
@@ -650,9 +676,9 @@ test('all legacy installation and proxy entry points retain their v1.1.0 content
   }
 });
 
-function legacyEquivalent(config) {
+function legacyEquivalent(config, expectedVersion=version) {
   return config
-    .replaceAll(`zevyrn:${version}-local`,'keysmith:1.0.0-local')
+    .replaceAll(`zevyrn:${expectedVersion}-local`,'keysmith:1.0.0-local')
     .replaceAll('${ZEVYRN_PORT:-${KEYSMITH_PORT:-18080}}','${KEYSMITH_PORT:-18080}')
     .replaceAll('${ZEVYRN_DOMAIN:-${KEYSMITH_DOMAIN:?Set ZEVYRN_DOMAIN or KEYSMITH_DOMAIN in .env}}','${KEYSMITH_DOMAIN:?Set KEYSMITH_DOMAIN in .env}')
     .replaceAll('${ZEVYRN_BIND_IP:-${KEYSMITH_BIND_IP:?Set ZEVYRN_BIND_IP or KEYSMITH_BIND_IP in .env}}','${KEYSMITH_BIND_IP:?Set KEYSMITH_BIND_IP in .env}')
@@ -666,9 +692,11 @@ function legacyEquivalent(config) {
 test('native configurations preserve the complete legacy security and networking contract', async () => {
   for (const suffix of ['','.traefik','.caddy']) {
     const native=await read('compose.zevyrn'+suffix+'.yaml');
-    assert.equal(legacyEquivalent(native),await read('compose'+suffix+'.yaml'));
+    // Proxy examples retain their approved historical local tag in this bounded candidate.
+    const expectedVersion=suffix?'1.2.4':version;
+    assert.equal(legacyEquivalent(native,expectedVersion),await read('compose'+suffix+'.yaml'));
     assert.match(native,/^  zevyrn:$/m);
-    assert.match(native,/image: zevyrn:1\.2\.4-local/);
+    assert.ok(native.includes('image: zevyrn:'+expectedVersion+'-local'));
     assert.match(native,new RegExp('^name: zevyrn'+suffix.replace('.','-')+'$','m'));
     const app=native.split(/\n  (?:traefik|caddy):/)[0];
     assert.doesNotMatch(app,/cap_add:/);
