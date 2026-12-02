@@ -90,12 +90,20 @@ selection, manual refresh/recovery and Git restoration instructions, and
 Docker Engine check remains deferred, not passed and nonblocking.
 
 Runtime HIGH/CRITICAL findings or detected secrets block acceptance. Builder
-CRITICAL findings, detected secrets and unapproved HIGH findings also block.
-The three exact builder-only Undici 6.29.0 HIGH exceptions are recorded in
-[the active CI exception policy](scripts/ci-builder-exceptions.json):
+HIGH findings remain visible advisories by artifact role; builder CRITICAL
+findings, secrets, scanner failures and missing, invalid or unauthenticated
+evidence remain blocking. The npm-audit HIGH/CRITICAL gate (including development
+dependencies), compiler/artifact integrity, freshness, hardening, required tests
+and protected owner publication approval remain unchanged. Confirmed threats to
+build integrity remain blocking. See the
+[active role policy](docs/RELEASING.md#security-acceptance-by-artifact-role).
+
+The historical builder-only Undici 6.29.0 HIGH approvals are preserved in
+[the disposition catalog](scripts/ci-builder-exceptions.json):
 `CVE-2026-109869`, `CVE-2026-109383` and `CVE-2026-87018`.
-They do not apply to the runtime or other package/version/path occurrences,
-and accepted findings remain visible rather than being removed from reports.
+These exact-identity annotations preserve history; they are not required for
+ordinary builder HIGH acceptance and never exempt runtime or CRITICAL findings.
+Advisory findings are not remediated or newly individually approved.
 
 At v1.2.2 publication on 2026-11-17, the runtime had no HIGH/CRITICAL findings or
 detected secrets, but retained MEDIUM `CVE-2026-94287` in `libxpm 3.5.19-r0`
