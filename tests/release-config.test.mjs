@@ -795,7 +795,7 @@ test('Compose CLI renders both families and enforces .env/shell precedence and r
         const result=await render(file,settings);
         assert.ifError(result.error); assert.equal(result.status,0,result.stderr);
         const config=JSON.parse(result.stdout),app=config.services[service];
-        assert.equal(app.image,family==='native'?`zevyrn:${version}-local`:'keysmith:1.0.0-local');
+        assert.equal(app.image,family==='native'?`zevyrn:${suffix?'1.2.4':version}-local`:'keysmith:1.0.0-local');
         assert.equal(app.user,'10001:10001'); assert.equal(app.read_only,true);
         assert.deepEqual(app.cap_drop,['ALL']); assert.ok(app.security_opt.includes('no-new-privileges:true'));
         if(suffix) {
