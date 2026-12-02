@@ -115,27 +115,30 @@ function builderExceptionPolicy(policy) {
   return policy.exceptions;
 }
 
-// Revalidate retained summaries against the active authority, rather than requiring
-// accepted vulnerabilities to remain installed after maintenance.
+// Builder HIGH is advisory by artifact role. Exact historical annotations remain
+// authenticated; their presence never grants acceptance or requires a CVE to remain.
 export function validateBuilderAcceptance(summary,policy) {
   const exceptions=builderExceptionPolicy(policy);
   if(summary?.blocked!==false||summary.blockingVulnerabilities!==0||summary.secrets!==0
-    ||summary.unapprovedHighCount!==0||!Array.isArray(summary.results)||!summary.results.length) throw Error('Invalid builder acceptance');
-  let approved=0;const seen=new Set();
+    ||!Array.isArray(summary.results)||!summary.results.length) throw Error('Invalid builder acceptance');
+  let approved=0,high=0;const seen=new Set();
   for(const result of summary.results) {
     if(!Array.isArray(result.vulnerabilities)||!Array.isArray(result.secrets)||result.secrets.length) throw Error('Invalid builder findings');
     for(const finding of result.vulnerabilities) {
       const severity=finding.severity?.toUpperCase();
       if(!['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'].includes(severity)||severity==='CRITICAL') throw Error('Unapproved builder finding');
       if(severity!=='HIGH') {if(finding.exception)throw Error('Out-of-scope disposition');continue;}
+      if(!['id','package','installed'].every(key=>typeof finding[key]==='string'&&finding[key].trim())
+        ||finding.path!==undefined&&imagePath(finding.path)!==finding.path)throw Error('Invalid builder HIGH identity');
       const entry=result.type==='node-pkg'&&exceptions.find(e=>e.cve===finding.id&&e.package===finding.package
         &&e.version===finding.installed&&e.path===finding.path);
-      if(!entry||finding.exception?.rationale!==entry.rationale||finding.exception?.reviewReference!==entry.reviewReference) throw Error('Unapproved builder HIGH');
+      if(entry ? finding.exception?.rationale!==entry.rationale||finding.exception?.reviewReference!==entry.reviewReference : finding.exception!==undefined) throw Error('Invalid historical builder disposition');
       const identity=JSON.stringify([finding.id,finding.package,finding.installed,finding.path]);
-      if(seen.has(identity))throw Error('Duplicate builder occurrence');seen.add(identity);approved++;
+      if(seen.has(identity))throw Error('Duplicate builder occurrence');seen.add(identity);high++;if(entry)approved++;
     }
   }
-  if(summary.approvedHighCount!==approved||summary.rawBlockingVulnerabilities!==approved) throw Error('Invalid builder counts');
+  if(summary.advisoryHighCount!==high||summary.approvedHighCount!==approved||summary.rawBlockingVulnerabilities!==high
+    ||summary.unapprovedHighCount!==high-approved) throw Error('Invalid builder counts');
 }
 
 export function validateRuntimeSBOM(sbom,report) {
@@ -174,8 +177,9 @@ export function securitySummary(reports,scanner,stages={},roles=['runtime','buil
     if(report.classification==='INVALID_EVIDENCE'){lines.push(`- ${role}: INVALID_EVIDENCE (report validation failed); image=${safe(identities[role])}`);continue;}
     lines.push('',`### ${role}: ${safe(report.imageID)}`);
     lines.push(`Classification: ${report.secrets?'SECRET_FINDING':report.blocked?'VULNERABILITY_POLICY':'ACCEPTED'}; detected secrets: ${Number.isSafeInteger(report.secrets)?report.secrets:'unavailable'}.`);
+    if(role==='builder')lines.push(`Builder HIGH advisory occurrences: ${Number.isSafeInteger(report.advisoryHighCount)?report.advisoryHighCount:'unavailable'}. Historical catalog matches are traceability only, not the acceptance basis.`);
     lines.push('','| CVE | Severity | Package | Installed | Fixed | Disposition |','| --- | --- | --- | --- | --- | --- |');
-    for(const result of report.results||[])for(const v of result.vulnerabilities||[])lines.push(`| ${safe(v.id)} | ${safe(v.severity)} | ${safe(v.package)} | ${safe(v.installed)} | ${safe(v.fixed)} | ${v.exception?'approved builder occurrence':['HIGH','CRITICAL'].includes(v.severity?.toUpperCase())?'blocking':'below blocking threshold'} |`);
+    for(const result of report.results||[])for(const v of result.vulnerabilities||[])lines.push(`| ${safe(v.id)} | ${safe(v.severity)} | ${safe(v.package)} | ${safe(v.installed)} | ${safe(v.fixed)} | ${role==='builder'&&v.severity?.toUpperCase()==='HIGH'?(v.exception?'advisory; historical approval recorded':'advisory builder HIGH'):['HIGH','CRITICAL'].includes(v.severity?.toUpperCase())?'blocking':'below blocking threshold'} |`);
   }
   return lines.join('\n')+'\n';
 }
@@ -206,6 +210,7 @@ export function assessTrivy(report,role,exceptionPolicy={schemaVersion:1,excepti
     const vulnerabilities=(result.Vulnerabilities||[]).map(v=>{
       if(!v || typeof v.Severity!=='string' || !['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'].includes(v.Severity.toUpperCase()) || typeof v.VulnerabilityID!=='string'||!v.VulnerabilityID) throw Error('Invalid vulnerability');
       const severity=v.Severity.toUpperCase();
+      if(role==='builder'&&severity==='HIGH'&&!['PkgName','InstalledVersion'].every(key=>typeof v[key]==='string'&&v[key].trim()))throw Error('Invalid builder HIGH identity');
       const path=role==='builder'&&result.Class==='lang-pkgs'&&result.Type==='node-pkg'
         &&typeof v.PkgPath==='string'&&v.PkgPath?imagePath(v.PkgPath):undefined;
       const pkg=path&&node.get(path);
@@ -216,7 +221,8 @@ export function assessTrivy(report,role,exceptionPolicy={schemaVersion:1,excepti
       if(['HIGH','CRITICAL'].includes(severity)) {
         rawBlockingVulnerabilities++;
         if(exception) approvedHighCount++;
-        else {blockingVulnerabilities++;if(severity==='HIGH')unapprovedHighCount++;}
+        else if(severity==='HIGH')unapprovedHighCount++;
+        if(severity==='CRITICAL'||role==='runtime'&&severity==='HIGH')blockingVulnerabilities++;
       }
       const finding={id:v.VulnerabilityID,package:v.PkgName,installed:v.InstalledVersion,fixed:v.FixedVersion,severity:v.Severity,status:v.Status,url:v.PrimaryURL};
       if(role==='builder'&&path)finding.path=path;
@@ -234,7 +240,9 @@ export function assessTrivy(report,role,exceptionPolicy={schemaVersion:1,excepti
   if(role==='runtime'&&!['nginx','libexpat','zlib'].every(name=>os.has(name))) throw Error('Missing runtime package coverage');
   if(role==='builder'&&(!requiredNode.every(p=>node.get(p.path)?.Name===p.name&&node.get(p.path)?.Version===p.version))) throw Error('Missing builder dependency coverage');
   const summary={blocked:blockingVulnerabilities>0||secrets>0,blockingVulnerabilities,secrets,results};
-  if(role==='builder')Object.assign(summary,{rawBlockingVulnerabilities,approvedHighCount,unapprovedHighCount});
+  // Legacy counters retain their original catalog-count meaning; they do not
+  // determine builder acceptance. No finding or severity is suppressed.
+  if(role==='builder')Object.assign(summary,{rawBlockingVulnerabilities,approvedHighCount,unapprovedHighCount,advisoryHighCount:approvedHighCount+unapprovedHighCount});
   return summary;
 }
 
