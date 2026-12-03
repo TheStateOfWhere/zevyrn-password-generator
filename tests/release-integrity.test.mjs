@@ -1230,7 +1230,7 @@ test('future release receipt, image, destination and freshness use independent e
 
 test('published monitoring target remains independent of a future development version',sourceCheckoutOnly,()=>{
   const published=JSON.parse(readFileSync(new URL('../.github/published-image.json',import.meta.url),'utf8'));
-  assert.equal(published.version,'1.2.4');assert.notEqual(published.version,'2.3.4');
+  assert.equal(published.version,'1.2.5');assert.notEqual(published.version,'2.3.4');
 });
 
 test('quality and release accept advisory builder HIGH but still reject independent integrity failures',async()=>{

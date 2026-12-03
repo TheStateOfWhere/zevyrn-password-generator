@@ -2,8 +2,8 @@
 
 **Secure passwords. Easy on the eyes.**
 
-Current published stable version: **1.2.4**, available as
-`ghcr.io/thestateofwhere/zevyrn:latest` or `:1.2.4` for **Linux/amd64**.
+Current published stable version: **1.2.5**, available as
+`ghcr.io/thestateofwhere/zevyrn:latest` or `:1.2.5` for **Linux/amd64**.
 
 Generate passwords in your browser with Readable, Strong Random and Custom Policy
 profiles, single-password and batch views, copying controls, Large Text and five
@@ -74,13 +74,13 @@ route if present. Zevyrn does not automatically update running containers.
 digest selections remain pinned until you change them. Optional `.env` selections:
 
 ```dotenv
-# Hold version 1.2.4 instead of following latest:
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4
+# Hold version 1.2.5 instead of following latest:
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5
 ```
 
 For exact selection, use
-`ghcr.io/thestateofwhere/zevyrn:1.2.4@sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76`.
-This index belongs to published source `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
+`ghcr.io/thestateofwhere/zevyrn:1.2.5@sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+This index belongs to published source `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`.
 
 An existing version/digest-pinned deployment needs an intentional one-time change
 of its image selection to `ghcr.io/thestateofwhere/zevyrn:latest` to follow stable
@@ -115,8 +115,9 @@ certificate authority is assumed. Keep private keys outside the repository;
 never treat `curl -k` as successful HTTPS verification.
 
 Docker image publication, Git source tags and GitHub Release entries are separate.
-GitHub Releases for v1.2.3 and v1.2.4 are published.
-[GitHub Releases Latest](https://github.com/TheStateOfWhere/zevyrn-password-generator/releases/latest) is v1.2.4.
+GitHub Release entries are maintained separately after successful publication.
+See [GitHub Releases Latest](https://github.com/TheStateOfWhere/zevyrn-password-generator/releases/latest)
+for the current metadata entry.
 That designation is separate from Docker `latest`.
 See [publication records](RELEASE-NOTES.md) and the
 [maintainer release process](docs/RELEASING.md).

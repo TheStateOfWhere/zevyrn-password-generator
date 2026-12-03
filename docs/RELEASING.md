@@ -7,10 +7,30 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement.
 
+## Current published security maintenance release
+
+Published v1.2.5 source tag resolves to `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`
+(tree `58ea8767b7508bd8d5594529df918bc8d1d7bd1f`).
+[Release run 46999352146, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46999352146)
+passed genuine qualification, owner-approved protected revalidation, immutable
+publication, guarded latest advancement and separate anonymous Engine pulls.
+Both `:1.2.5` and `:latest` select `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+Qualified artifact 15668753693 was promoted without rebuilding. Publication and
+consumer artifacts are 15670291152 and 15671055527. Later metadata/documentation
+main commits do not change this image's source commit.
+
+Trivy ran during qualification; the protected job authenticated its exact scan
+reports, security policy and freshness after approval and immediately before
+writes. It did not run Trivy a second time. The supplementary Codex pre-approval
+preflight was not completed because owner approval preceded Codex resumption;
+mandatory protected checks passed without bypass. Exact approval-click time is
+unavailable. Qualification and consumer pulls do not establish deployment or
+startup acceptance, or formally dispose deferred requirements.
+
 ## GitHub Release metadata after successful publication
 
 The v1.2.3/v1.2.4 GitHub Release metadata backfill completed on November 30, 2026;
-v1.2.4 is GitHub Releases Latest. It used existing tags and approved notes, with
+v1.2.4 was designated GitHub Releases Latest then. The backfill used existing tags and approved notes, with
 no new application build, image publication or qualification. Further Release
 metadata changes require separate owner authorization.
 The v1.2.3 entry must retain its historical anonymous Engine pull as deferred,
@@ -43,9 +63,10 @@ passed. Both temporary main policies 68831596 and 68936719 are absent; the four
 original exact version-tag allowances and owner protections were restored.
 Infrastructure improvement and Docker latest bootstrap are CLOSED. No new
 workflow, renewed historical promotion or further bootstrap execution is implied.
-Future ordinary-release latest advancement remains unexercised; bootstrap
-consumer acceptance did not include container startup/health or an implicit
-untagged pull. All six existing deferred requirements remain unchanged.
+At bootstrap closeout, ordinary-release latest advancement remained unexercised.
+The accepted v1.2.5 publication now establishes that path. Consumer acceptance
+still does not include startup/health or an implicit untagged pull. The original
+six-item deferred ledger is retained for separate independent disposition.
 
 ## Milestone 2B engineering acceptance — complete
 
@@ -466,9 +487,9 @@ Only this job runs on that schedule. The existing Monday 07:23 UTC source builds
 PR/main validation and ordinary manual quality runs remain separate, with the
 monitoring job skipped. Its concurrency lane cannot cancel source validation.
 
-The reviewed target is `.github/published-image.json`: public v1.2.4, published
-source `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`, Linux/amd64 OCI index
-`sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76`.
+The reviewed target is `.github/published-image.json`: public v1.2.5, published
+source `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`, Linux/amd64 OCI index
+`sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
 Platform-manifest and configuration pins come from the accepted release evidence.
 Future accepted releases require a reviewed target update; neither main's version
 nor a mutable registry tag automatically selects a new target.
