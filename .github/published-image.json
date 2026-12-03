@@ -1,9 +1,9 @@
 {
   "image": "ghcr.io/thestateofwhere/zevyrn",
-  "version": "1.2.4",
-  "sourceCommit": "7459eb85141be8f8ac7745fd180ec3a9b71e0e34",
-  "indexDigest": "sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76",
+  "version": "1.2.5",
+  "sourceCommit": "3ecffee2c85e5bf88b4cfb63921e75d52771d4ca",
+  "indexDigest": "sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed",
   "platform": "linux/amd64",
-  "platformDigest": "sha256:ca7196169d63e56d0267d18376629c2a10a827d6270fbed6c1f1541cdb08845f",
-  "configDigest": "sha256:b5c3f42a0d219476e8882c623ea8ca6a9c4d1a041260d24148bdc9103c7f7736"
+  "platformDigest": "sha256:d33b65d8d8fcd76f9b660fd92f8bc157f237faf864d9d727a8394d5c57a30676",
+  "configDigest": "sha256:f697eafbda7e707af2ade58e7f33577f6aba683ca38131cf09a73e09a6bfea8e"
 }

@@ -1,35 +1,50 @@
-# v1.2.5 — Pending security maintenance
+# Zevyrn 1.2.5 — runtime security maintenance — published
 
-Candidate only; image qualification and publication are pending.
-
-- Targeted OpenSSL package floors: libcrypto3, libssl3 and openssl >= 3.5.10-r0.
-- Targeted BusyBox package floors: busybox, busybox-binsh and ssl_client >= 1.37.0-r32.
-- Addresses the runtime maintenance work identified by published-image monitoring
-  (four HIGH findings across two OpenSSL CVEs in libcrypto3 and libssl3).
-  Remediation is not yet established: actual installed packages and fresh image
-  vulnerability and secret scans must pass subsequent qualification.
+- Updates libcrypto3, libssl3 and openssl to 3.5.10-r0, and busybox,
+  busybox-binsh and ssl_client to 1.37.0-r32.
+- Fresh qualification found no runtime vulnerabilities or secrets; all 17 previous
+  runtime occurrences were absent, including CVE-2026-107494 and CVE-2026-124709.
+  These are dated scan results, not a permanent vulnerability-free guarantee.
+- Complete source/compiler, Compose, container hardening and regression validation
+  passed, including all eight browser suites against the exact retained image.
+- Owner-approved protected publication reused the qualified artifact without
+  rebuilding, preserved its OCI graph and advanced Docker `latest` normally.
+  Actual anonymous Docker Engine version/digest/latest pulls passed separately.
 - No intended application functionality, UI or deployment requirement changes.
+  Supported deployments remain private/internal networks or localhost only.
+  No application startup or FNXA-DK02 upgrade acceptance is implied by the pulls.
+
+Published image: `ghcr.io/thestateofwhere/zevyrn:1.2.5` (Linux/amd64).
+Moving stable alias: `ghcr.io/thestateofwhere/zevyrn:latest`.
+Source tag `v1.2.5`: `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`.
+Immutable OCI index: `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+[Release run 46999352146, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46999352146)
+completed publication and anonymous consumer verification successfully.
+Qualification artifact 15668753693 was promoted unchanged; publication artifact
+15670291152 and consumer artifact 15671055527 retain the corresponding outcomes.
+Later publication-reference documentation commits are not the image source.
+See [installation and updates](INSTALLATION.md) for standard Docker/Compose use.
 
 # Distribution status — November 30, 2026
 
 Docker images and Git source tags for v1.2.3 and v1.2.4 were already published.
-Their GitHub Release metadata was published on November 30, 2026; v1.2.4 is
-GitHub Releases Latest. That designation is separate from Docker aliases.
+Their GitHub Release metadata was published on November 30, 2026; v1.2.4 was designated
+GitHub Releases Latest at that time. That designation is separate from Docker aliases.
 The recommended current stable image is `ghcr.io/thestateofwhere/zevyrn:latest`.
 
 The protected latest bootstrap completed on November 30 in
 [run 46497591487](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46497591487),
 attempt 1. Owner approval, post-approval freshness, digest-preserving publication,
 actual anonymous Docker Engine 28.0.4 version/digest/latest pulls and hosted
-artifact authentication passed. Both `:latest` and `:1.2.4` select the immutable
+artifact authentication passed. At bootstrap completion, `:latest` and `:1.2.4` selected the immutable
 v1.2.4 index recorded below. Temporary main environment eligibility was removed;
 original owner protections and exact version-tag allowances were restored.
 
 This later distribution improvement is not a change shipped in the v1.2.4 tag.
-Future automatic latest advancement during an ordinary stable release remains
-unexercised. The bootstrap consumer did not start a container or test application
-health, and no implicit untagged pull was exercised. These limitations and all
-six existing deferred infrastructure requirements remain unchanged. The exact
+At bootstrap closeout, future automatic latest advancement during an ordinary
+stable release remained unexercised; the v1.2.5 publication above now records it. The bootstrap consumer did not start a container or test application
+health, and no implicit untagged pull was exercised. These operational limitations remain; the six original deferred requirements
+are retained separately for independent disposition. The exact
 approval-click time was unavailable; the deployment gate release was recorded.
 Actual deployment upgrades, including FNXA-DK02, require separate acceptance.
 See [installation](INSTALLATION.md) for present-day recommendations. Historical

@@ -1,6 +1,6 @@
 # Docker installation
 
-These instructions target the **published Zevyrn v1.2.4 stable image** from the
+These instructions target the **published Zevyrn v1.2.5 stable image** from the
 [canonical GitHub repository](https://github.com/TheStateOfWhere/zevyrn-password-generator).
 See [release notes](RELEASE-NOTES.md) for its exact source, immutable image digest
 and accepted publication results. PR and verification-only artifacts cannot be
@@ -42,10 +42,10 @@ these files. Existing installations keep their original files; the repository-ro
 as `compose.yaml` in a separate deployment directory.
 
 Recommended moving stable image: **`ghcr.io/thestateofwhere/zevyrn:latest`**, Linux/amd64.
-Current stable version: **1.2.4**, also available as the immutable version tag
-`ghcr.io/thestateofwhere/zevyrn:1.2.4`.
-Source commit: `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
-Immutable OCI index: `sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76`.
+Current stable version: **1.2.5**, also available as the immutable version tag
+`ghcr.io/thestateofwhere/zevyrn:1.2.5`.
+Source commit: `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`.
+Immutable OCI index: `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
 Security results in [release notes](RELEASE-NOTES.md) are dated observations,
 not a guarantee against future findings.
 The repository and image are public; running instances must remain private/internal.
@@ -94,11 +94,11 @@ ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:latest
 
 Leave the image override unset or choose `latest` to follow approved stable
 releases after explicit pull/up commands. To stay on one version, use
-`ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4`. For exact version-plus-digest
+`ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5`. For exact version-plus-digest
 pinning, use this alternative `.env` value. Do not use a PR artifact digest:
 
 ```dotenv
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.4@sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5@sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed
 ```
 
 Shell variables override `.env`; keep the same settings for every command.
@@ -228,16 +228,20 @@ canonical repository, enter that checkout and select the exact reviewed source:
 ```sh
 git clone https://github.com/TheStateOfWhere/zevyrn-password-generator.git
 cd zevyrn-password-generator
-git checkout --detach 5e3be4f825dc3afea89bf69fe84faa8169e6a13d
+git checkout --detach 3ecffee2c85e5bf88b4cfb63921e75d52771d4ca
 ```
 
-This example selects the reviewed November 30, 2026 source with the portable-build
-correction and application version 1.2.4. It is a later source snapshot than the
-published v1.2.4 image's source `7459eb85141be8f8ac7745fd180ec3a9b71e0e34`.
+This example selects the exact reviewed source of published v1.2.5, including
+the portable-build correction. Later documentation-only main commits do not
+change that published application source identity.
 For another version, deliberately select an approved tag or full reviewed commit
 containing the portable-build correction; do not assume older tags contain it.
 
-The standalone `compose.zevyrn.yaml` builds the local `zevyrn:1.2.4-local` image
+The Traefik/Caddy source-build examples retain `zevyrn:1.2.4-local` as a local
+output label with `pull_policy: never`; it does not select the published v1.2.4
+image or determine application metadata. They build the selected source version.
+
+The standalone `compose.zevyrn.yaml` builds the local `zevyrn:1.2.5-local` image
 from this checkout; it does not pull the GHCR application image or use
 `ZEVYRN_IMAGE`. It needs no environment file with its defaults. If needed, set
 `ZEVYRN_PORT` in your own `.env` to an available host port; it defaults to 18080
@@ -551,7 +555,7 @@ The original `compose.yaml`, `compose.traefik.yaml`, `compose.caddy.yaml`,
 network support boundary also applies to these examples. Keep the same project,
 service, `KEYSMITH_*` settings, external certificates and any operator-specific
 proxy configuration. The local image name `keysmith:1.0.0-local` is a retained
-compatibility identifier; rebuilding it from this source produces Zevyrn v1.2.4.
+compatibility identifier; rebuilding it from this source produces Zevyrn v1.2.5.
 Do not switch to a Zevyrn project/service as an ordinary update: Compose would
 create a separate installation and may conflict on ports. No migration is required.
 
