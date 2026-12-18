@@ -20,7 +20,8 @@ export async function compilerPolicy() {
   assert.equal(hash(pkgBytes),catalog.packageSHA256,'Approved project compiler metadata');
   assert.equal(hash(lockBytes),catalog.lockSHA256,'Approved dependency lock');
   const pkg=JSON.parse(pkgBytes),lock=JSON.parse(lockBytes);
-  assert.deepEqual(pkg.devDependencies,{'@typescript/typescript6':'6.0.2',playwright:'1.62.1'});
+  assert.deepEqual(Object.keys(pkg.devDependencies).sort(),['@typescript/typescript6','playwright']);
+  assert.equal(pkg.devDependencies['@typescript/typescript6'],'6.0.2'); // Noncompiler versions remain authenticated by packageSHA256.
   assert.equal(lock.lockfileVersion,3);
   for(const name of Object.keys(lock.packages)) assert(!/^node_modules\/(?:typescript$|@typescript\/typescript-)/.test(name),'Unexpected native TypeScript lock entry');
   for(const artifact of catalog.artifacts) {
