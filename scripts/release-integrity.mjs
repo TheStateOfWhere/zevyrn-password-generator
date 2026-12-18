@@ -59,9 +59,28 @@ const sha=value=>assert(digest.test(value),'Invalid digest');
 const commit=value=>assert(/^[0-9a-f]{40}$/.test(value),'Invalid commit/tree');
 const failureCodes=new WeakMap();
 const builderFailureDetails=new WeakMap();
+const imageFailureDetails=new WeakMap();
 const codes=new Set(['OCI_LAYOUT_INVALID','OCI_RUNTIME_DESCRIPTOR_INVALID','OCI_RUNTIME_CONFIG_INVALID','OCI_ATTESTATION_DESCRIPTOR_INVALID','OCI_ATTESTATION_CONFIG_INVALID','OCI_PROVENANCE_INVALID','OCI_PROVENANCE_SUBJECT_INVALID','OCI_BLOB_DIGEST_MISMATCH','OCI_ARCHIVE_READ_INVALID','OCI_INSPECTION_OUTPUT_INVALID','SOURCE_IDENTITY_INVALID','RELEASE_INTEGRITY_UNEXPECTED']);
 function stage(code,operation){try{return operation();}catch(error){if(failureCodes.has(error))throw error;const failure=new Error();failureCodes.set(failure,code);throw failure;}}
 export const diagnosticCode=error=>failureCodes.get(error)??'RELEASE_INTEGRITY_UNEXPECTED';
+
+// Only trusted classifications and typed public version values reach diagnostics.
+for(const code of ['HISTORICAL_RUNTIME_CONFIG_INVALID','PUBLISHED_IMAGE_METADATA_INVALID'])codes.add(code);
+export const imageDiagnostic=error=>imageFailureDetails.has(error)?structuredClone(imageFailureDetails.get(error)):null;
+function imageCheck(imageContext,phase,invariant,operation,values=()=>({})){
+  try{return operation();}catch(error){
+    if(failureCodes.has(error))throw error;
+    const failure=new Error();failureCodes.set(failure,phase==='registry-metadata'?'PUBLISHED_IMAGE_METADATA_INVALID':imageContext==='candidate'?'OCI_RUNTIME_CONFIG_INVALID':'HISTORICAL_RUNTIME_CONFIG_INVALID');
+    imageFailureDetails.set(failure,{phase,imageContext,invariant,...values()});throw failure;
+  }
+}
+function publicEnvironmentVersions(env){
+  return Object.fromEntries(['NGINX_VERSION','PKG_RELEASE','DYNPKG_RELEASE','NJS_VERSION','NJS_RELEASE','ACME_VERSION'].map(key=>{
+    const matches=Array.isArray(env)?env.filter(v=>typeof v==='string'&&v.startsWith(key+'=')):[],value=matches.length===1?matches[0].slice(key.length+1):null;
+    return [key,typeof value==='string'&&/^[0-9]{1,5}(?:\.[0-9]{1,5}){0,3}$/.test(value)?value:null];
+  }));
+}
+
 for(const code of ['BUILDER_OCI_INVALID','BUILDER_LOADED_IDENTITY_INVALID','BUILDER_SCAN_ARCHIVE_INVALID','BUILDER_SCAN_REPORT_INVALID','BUILDER_CONFIG_DIGEST_MISMATCH'])codes.add(code);
 function builderConfigDigest(expected,observed){
   sha(expected);if(expected===observed)return;
@@ -120,7 +139,7 @@ export function qualificationIdentity(env,event,checkedOutCommit) {
   assert(event.inputs?.source_commit===env.GITHUB_SHA&&checkedOutCommit===env.GITHUB_SHA);
   return {purpose:'release',sourceCommit:env.GITHUB_SHA,pullRequest:null,qualityEvent:'push',qualityBranch:'main'};
 }
-export function validateConfig(c,sourceCommit,expectedVersion=version) {
+function validateCommonRuntimeConfig(c,sourceCommit,expectedVersion=version) {
   commit(sourceCommit);
   assert(c.os==='linux'&&c.architecture==='amd64');
   const p=c.config;
@@ -128,9 +147,27 @@ export function validateConfig(c,sourceCommit,expectedVersion=version) {
   same(p.Entrypoint,['nginx']);same(p.Cmd,['-g','daemon off;']);same(p.ExposedPorts,{'8080/tcp':{}});
   same(p.Healthcheck.Test,['CMD-SHELL','wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1']);
   assert(p.Healthcheck.Interval===30000000000&&p.Healthcheck.Timeout===3000000000&&p.Healthcheck.StartPeriod===10000000000&&p.Healthcheck.Retries===3);
-  same(p.Env,['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2']);
   assert(p.Labels['org.opencontainers.image.version']===expectedVersion&&p.Labels['org.opencontainers.image.revision']===sourceCommit&&p.Labels['org.opencontainers.image.source']===sourceURL);
   assert(c.rootfs.type==='layers'&&c.rootfs.diff_ids.length>0);c.rootfs.diff_ids.forEach(sha);
+}
+const currentRuntimeEnvironment=['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'];
+export function validateConfig(c,sourceCommit,expectedVersion=version) {
+  imageCheck('candidate','runtime-configuration','hardening-and-source-metadata',()=>validateCommonRuntimeConfig(c,sourceCommit,expectedVersion));
+  imageCheck('candidate','runtime-configuration','exact-current-environment',()=>same(c.config.Env,currentRuntimeEnvironment),()=>({expected:publicEnvironmentVersions(currentRuntimeEnvironment),actual:publicEnvironmentVersions(c.config.Env)}));
+}
+function validateHistoricalConfig(c,sourceCommit,expectedVersion){
+  imageCheck('historical','runtime-configuration','hardening-and-source-metadata',()=>validateCommonRuntimeConfig(c,sourceCommit,expectedVersion));
+  // publishedMetadata binds EVERY config byte (including all environment values)
+  // to the supplied digest. Monitoring pins that authority in source; registry
+  // state additionally requires publishedApproval before it can authorize writes.
+  // This observes an approved older release, never renews its qualification.
+  imageCheck('historical','runtime-configuration','historical-environment-structure',()=>{
+    const env=c.config.Env;assert(Array.isArray(env)&&env.length>0&&env.length<=128);
+    const keys=env.map(v=>{assert(typeof v==='string'&&v.length<=4096&&!/[\x00-\x1f\x7f]/.test(v));const m=/^([A-Za-z_][A-Za-z0-9_]*)=/.exec(v);assert(m);return m[1];});
+    assert(new Set(keys).size===keys.length);
+    same(env.filter(v=>v.startsWith('PATH=')),[currentRuntimeEnvironment[0]]);
+    assert(env.some(v=>/^NGINX_VERSION=[0-9]+\.[0-9]+\.[0-9]+$/.test(v)));
+  },()=>({actual:publicEnvironmentVersions(c.config.Env)}));
 }
 export function inspectGraph(read,names,sourceCommit,expectedVersion=version) {
   return stage('OCI_LAYOUT_INVALID',()=>{
@@ -893,14 +930,16 @@ async function registryReader(){
     assert(response.ok,'Registry metadata unavailable');return {bytes,body:json(bytes),link:response.headers.get('link')};
   };
 }
-async function registryIdentity(read,reference){
+async function registryIdentity(read,reference,imageContext='historical'){
+  try{
   const index=await read('manifests/'+reference);if(!index)return null;
   const runtime=index.body.manifests?.filter(m=>m.platform?.os==='linux'&&m.platform?.architecture==='amd64');assert(runtime?.length===1);sha(runtime[0].digest);
   const manifest=await read('manifests/'+runtime[0].digest);assert('sha256:'+hash(manifest.bytes)===runtime[0].digest);
   sha(manifest.body.config.digest);const config=await read('blobs/'+manifest.body.config.digest);assert('sha256:'+hash(config.bytes)===manifest.body.config.digest);
   const labels=config.body.config?.Labels,expected=stableVersion(labels?.['org.opencontainers.image.version']),source=labels?.['org.opencontainers.image.revision'];commit(source);
   const target={image:'ghcr.io/thestateofwhere/zevyrn',version:expected,sourceCommit:source,indexDigest:'sha256:'+hash(index.bytes),platform:'linux/amd64',platformDigest:runtime[0].digest,configDigest:manifest.body.config.digest};
-  publishedMetadata(index.bytes,manifest.bytes,config.bytes,target);return target;
+  publishedMetadata(index.bytes,manifest.bytes,config.bytes,target,imageContext);return target;
+  }catch(error){return imageCheck(imageContext,'registry-metadata','registry-image-identity',()=>{throw error;});}
 }
 async function publishedApproval(target){
   publishedSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${target.version}`,`refs/tags/v${target.version}^{}`]).toString(),target);
@@ -988,7 +1027,7 @@ async function publishCommand(root,auth){
   const read=await registryReader();let verifiedVersion=false;
   const io={authorize:()=>bootstrap?bootstrapSeal(root,true):combinedRevalidate(root),state:()=>stableRegistryState(read,verifiedVersion?target:undefined),
     copy:tag=>{assert(tag===target.version&&!bootstrap||tag==='latest');run('skopeo',['copy','--all','--preserve-digests','--authfile',auth,`oci-archive:${resolve(root,'runtime/archive.oci.tar')}`,`docker://ghcr.io/thestateofwhere/zevyrn:${tag}`]);},
-    verify:async tag=>{const observed=await registryIdentity(read,tag);assert(observed);for(const key of ['version','sourceCommit','indexDigest'])same(observed[key],target[key]);
+    verify:async tag=>{const observed=await registryIdentity(read,tag,'candidate');assert(observed);for(const key of ['version','sourceCommit','indexDigest'])same(observed[key],target[key]);
       if(tag===target.version){verifiedVersion=true;await writeFile(resolve(root,'..','published-digest.txt'),target.indexDigest+'\n');}},
     record:outcome=>writeJSON(resolve(root,'..','publication.json'),outcome)};
   const result=await publishStable(target,bootstrap,io);
@@ -1026,7 +1065,9 @@ export function monitoringContext(env,event,source,tree,startedAt) {
   assert(typeof startedAt==='string'&&Number.isFinite(Date.parse(startedAt)));
   return {repository,repositoryId,workflow:qualityWorkflow,sourceCommit:source,sourceTree:tree,runId,runAttempt,event:'schedule',schedule:monitoringSchedule,startedAt};
 }
-export function publishedMetadata(indexBytes,manifestBytes,configBytes,target) {
+export function publishedMetadata(indexBytes,manifestBytes,configBytes,target,imageContext='historical') {
+  assert(['historical','candidate'].includes(imageContext));
+  return imageCheck(imageContext,'registry-metadata','digest-and-descriptor-bindings',()=>{
   parsePublishedImage(JSON.stringify(target));
   assert('sha256:'+hash(indexBytes)===target.indexDigest);
   const index=json(indexBytes);assert(index.schemaVersion===2&&index.mediaType===indexType&&Array.isArray(index.manifests));
@@ -1036,10 +1077,11 @@ export function publishedMetadata(indexBytes,manifestBytes,configBytes,target) {
   const manifest=json(manifestBytes);assert(manifest.schemaVersion===2&&manifest.mediaType===manifestType);
   assert(manifest.config.mediaType===configType&&manifest.config.digest===target.configDigest&&manifest.config.size===configBytes.length);
   assert('sha256:'+hash(configBytes)===target.configDigest);
-  const config=json(configBytes);validateConfig(config,target.sourceCommit,target.version);
+  const config=json(configBytes);if(imageContext==='candidate')validateConfig(config,target.sourceCommit,target.version);else validateHistoricalConfig(config,target.sourceCommit,target.version);
   assert(Array.isArray(manifest.layers)&&manifest.layers.length===config.rootfs.diff_ids.length);
   for(const layer of manifest.layers){sha(layer.digest);assert(layer.mediaType==='application/vnd.oci.image.layer.v1.tar+gzip'&&Number.isSafeInteger(layer.size)&&layer.size>0);}
   return {version:target.version,sourceCommit:target.sourceCommit,indexDigest:target.indexDigest,platformDigest:target.platformDigest,configDigest:target.configDigest,diffIDs:config.rootfs.diff_ids,config};
+  });
 }
 export function publishedSourceTag(text,target) {
   const refs=text.trim().split(/\r?\n/).map(line=>line.split(/\s+/));
@@ -1353,6 +1395,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   }
   console.error(diagnosticCode(error));
   if(builderFailureDetails.has(error))console.error(JSON.stringify(builderFailureDetails.get(error)));
+  const image=imageDiagnostic(error);if(image)console.error(JSON.stringify(image));
   const hint=combinedFailureHints[process.argv[2]];
   if(hint){console.error(hint);if(publicReleaseErrors.has(error.message))console.error(error.message);}
   process.exitCode=1;
