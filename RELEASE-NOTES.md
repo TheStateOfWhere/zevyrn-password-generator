@@ -1,3 +1,23 @@
+# Zevyrn 1.2.6 - runtime security maintenance candidate - not yet published
+
+- Refreshes the official Nginx stable Alpine base to 1.30.9 at immutable index
+  `sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce`.
+  The reviewed Linux/amd64 base contains Nginx 1.30.9-r1, addressing the six
+  Nginx findings reported against the published 1.2.5 image.
+- Raises the existing busybox, busybox-binsh and ssl_client minimum versions to
+  1.37.0-r35, covering CVE-2026-124747 and CVE-2026-38754 plus the associated
+  medium/low BusyBox fixes. The refreshed base alone still contains r31, so
+  the existing targeted package upgrades remain necessary.
+- Retains OpenSSL 3.5.10-r0 minimums and all other existing package security
+  floors, runtime hardening, compiler integrity and owner publication approval.
+- Coordinates application and local source-build metadata as 1.2.6. No intended
+  application functionality, visual design or deployment requirement changes.
+
+This source candidate is not a published release. Final package versions and
+fresh scan results must be confirmed against the built runtime image by the
+existing quality and protected release workflows. Current published stable
+remains 1.2.5; its immutable tags, image digests and historical notes are unchanged.
+
 # Zevyrn 1.2.5 — runtime security maintenance — published
 
 - Updates libcrypto3, libssl3 and openssl to 3.5.10-r0, and busybox,

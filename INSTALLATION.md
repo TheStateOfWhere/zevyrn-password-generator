@@ -241,8 +241,10 @@ The Traefik/Caddy source-build examples retain `zevyrn:1.2.4-local` as a local
 output label with `pull_policy: never`; it does not select the published v1.2.4
 image or determine application metadata. They build the selected source version.
 
-The standalone `compose.zevyrn.yaml` builds the local `zevyrn:1.2.5-local` image
-from this checkout; it does not pull the GHCR application image or use
+In the published v1.2.5 checkout above, the standalone `compose.zevyrn.yaml`
+builds the local `zevyrn:1.2.5-local` image. The pending v1.2.6 source labels its
+standalone build `zevyrn:1.2.6-local`. This source-build example does not pull
+the GHCR application image or use
 `ZEVYRN_IMAGE`. It needs no environment file with its defaults. If needed, set
 `ZEVYRN_PORT` in your own `.env` to an available host port; it defaults to 18080
 and remains loopback-only. Preserve shell overrides and existing `KEYSMITH_*`
@@ -555,7 +557,7 @@ The original `compose.yaml`, `compose.traefik.yaml`, `compose.caddy.yaml`,
 network support boundary also applies to these examples. Keep the same project,
 service, `KEYSMITH_*` settings, external certificates and any operator-specific
 proxy configuration. The local image name `keysmith:1.0.0-local` is a retained
-compatibility identifier; rebuilding it from this source produces Zevyrn v1.2.5.
+compatibility identifier; rebuilding it produces the selected source version.
 Do not switch to a Zevyrn project/service as an ordinary update: Compose would
 create a separate installation and may conflict on ports. No migration is required.
 

@@ -7,6 +7,15 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement.
 
+## Pending v1.2.6 security maintenance candidate
+
+This source prepares v1.2.6 with an official Nginx 1.30.9 Alpine base and BusyBox
+1.37.0-r35 minimums. It is not yet published. Keep the published-image monitoring
+target and current stable installation references on v1.2.5 until successful
+protected publication establishes the new source and immutable image identities.
+Use the existing PR/main quality checks and tag-driven protected release process;
+no new workflow or approval mechanism is introduced.
+
 ## Current published security maintenance release
 
 Published v1.2.5 source tag resolves to `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`

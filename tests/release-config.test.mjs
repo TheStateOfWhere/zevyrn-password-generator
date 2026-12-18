@@ -515,7 +515,7 @@ test('builder verifies frozen artifact bytes and identity before npm installatio
 
 test('runtime port reset uses the complete patched pinned filesystem without ownership overrides', async () => {
   const dockerfile = await read('Dockerfile');
-  assert.match(dockerfile, /^FROM nginx:1\.30\.8-alpine@sha256:6437a63b5c529f0e06162b3f593c0154cff6fa2ea0f94fd7c27928cb399e022d AS runtime-rootfs$/m);
+  assert.match(dockerfile, /^FROM nginx:1\.30\.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime-rootfs$/m);
   const [before, final] = dockerfile.split(/^FROM scratch AS runtime$/m);
   assert.ok(final, 'a fresh final configuration must not inherit the base ExposedPorts');
   assert.match(before, /RUN apk add --no-cache --upgrade \\\n\s+'libexpat>=2\.10\.0-r0' 'zlib>=1\.4-r0'/);
@@ -536,7 +536,7 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
     "    'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' \\",
     "    'libxml2>=2.13.9-r3' \\",
     "    'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \\",
-    "    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'",
+    "    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'",
   ].join('\n');
   const verify = text => {
     const stage = text.split(/^FROM nginx:[^\n]+ AS runtime-rootfs$/m)[1]?.split(/^FROM scratch AS runtime$/m)[0];
@@ -559,9 +559,9 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
       ["libcrypto3","3.5.10-r0","3.5.9-r2"],
       ["libssl3","3.5.10-r0","3.5.9-r2"],
       ["openssl","3.5.10-r0","3.5.9-r2"],
-      ["busybox","1.37.0-r32","1.37.0-r31"],
-      ["busybox-binsh","1.37.0-r32","1.37.0-r31"],
-      ["ssl_client","1.37.0-r32","1.37.0-r31"],
+      ["busybox","1.37.0-r35","1.37.0-r34"],
+      ["busybox-binsh","1.37.0-r35","1.37.0-r34"],
+      ["ssl_client","1.37.0-r35","1.37.0-r34"],
     ].flatMap(([name,minimum,older]) => {
       const constraint = "'"+name+'>='+minimum+"'";
       return ['',name,"'"+name+'>='+older+"'"].map(replacement => dockerfile.replace(constraint,replacement));
@@ -577,7 +577,7 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
 
 test('hosted package checks retain Alpine-aware minimum comparison for every targeted package', sourceCheckoutOnly, async () => {
   const workflow = await read('.github/workflows/quality-security.yml');
-  const floors = [["libexpat","2.10.0-r0"],["zlib","1.4-r0"],["libx11","1.8.14-r0"],["brotli-libs","1.2.1-r0"],["curl","8.23.0-r0"],["libcurl","8.23.0-r0"],["libxslt","1.1.43-r4"],["musl-utils","1.2.6-r3"],["libxml2","2.13.9-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r32"],["busybox-binsh","1.37.0-r32"],["ssl_client","1.37.0-r32"]];
+  const floors = [["libexpat","2.10.0-r0"],["zlib","1.4-r0"],["libx11","1.8.14-r0"],["brotli-libs","1.2.1-r0"],["curl","8.23.0-r0"],["libcurl","8.23.0-r0"],["libxslt","1.1.43-r4"],["musl-utils","1.2.6-r3"],["libxml2","2.13.9-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r35"],["busybox-binsh","1.37.0-r35"],["ssl_client","1.37.0-r35"]];
   const verify = text => {
     const loop = text.match(/for spec in ([^;]+); do/)[1].split(/\s+/);
     const inventory = text.split('apk info -v ')[1]?.split(' > ')[0].split(/\s+/);
@@ -599,7 +599,7 @@ test('fresh runtime configuration preserves pinned base environment and graceful
   const env = final.match(/^ENV (?:.*\\\n)*.*$/m)?.[0].replace(/\\\n\s*/g, ' ').slice(4).trim().split(/\s+/);
   assert.deepEqual(env, [
     'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    'NGINX_VERSION=1.30.8', 'PKG_RELEASE=1', 'DYNPKG_RELEASE=1',
+    'NGINX_VERSION=1.30.9', 'PKG_RELEASE=1', 'DYNPKG_RELEASE=1',
     'NJS_VERSION=1.0.2', 'NJS_RELEASE=1', 'ACME_VERSION=0.4.2',
   ]);
   assert.match(final, /^WORKDIR \/$/m);
