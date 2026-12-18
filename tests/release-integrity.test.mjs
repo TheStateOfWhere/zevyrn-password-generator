@@ -1,5 +1,5 @@
 import {stableVersion,coordinatedVersion,versionMetadataFiles,reviewedVersion,validateSourceTag,version} from '../scripts/release-integrity.mjs';
-import {bootstrapTarget,bootstrapEntry,compareStable,latestDecision,publishStable,validateBootstrapReceipt,stableRegistryState} from '../scripts/release-integrity.mjs';
+import {bootstrapTarget,bootstrapEntry,compareStable,latestDecision,publishStable,validateBootstrapReceipt,stableRegistryState,imageDiagnostic} from '../scripts/release-integrity.mjs';
 import {test} from 'node:test';
 import {resolveQualitySelection} from '../scripts/release-integrity.mjs';
 import {qualityRoute,monitoringSchedule,monitoringContext,publishedMetadata,publishedSourceTag,retrievePublishedMetadata,validateMonitoringEvidence} from '../scripts/release-integrity.mjs';
@@ -11,7 +11,7 @@ import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,readFileSync,existsSync,mkdirSync,renameSync,symlinkSync,cpSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {qualityIdentity,validateQualityArtifact,validateQualityRecord,validateQualitySecurity,validateQualityBrowser,inspectArchive,qualityZip,releaseFreshness,combinedEntry,selectQualityRun,authenticateMainQuality,inspectBuilderGraph,inspectBuilderArchive,verifyBuilderLoaded,builderDiagnostic,validateBuilderBinding,validateCombinedPhase,validateReleaseReceipt,validateVersionCollision,authenticatePackets,combinedSecurity,snapshot} from '../scripts/release-integrity.mjs';
@@ -214,13 +214,76 @@ test('actual latest registry reader authenticates paginated identity and rejects
 // Match the builder's deliberate source omissions, not a failed validation or
 // one missing file in an otherwise intended source checkout.
 const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
-function monitorFixture(changeConfig=()=>{}) {
-  const c=config(bootstrapTarget().version);changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
+function monitorFixture(changeConfig=()=>{},expectedVersion=bootstrapTarget().version) {
+  const c=config(expectedVersion);changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
   const manifest=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:mt,config:{mediaType:ct,digest:'sha256:'+hash(configBytes),size:configBytes.length},layers:[{mediaType:'application/vnd.oci.image.layer.v1.tar+gzip',digest:sha,size:10}]}));
   const index=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:it,manifests:[{mediaType:mt,digest:'sha256:'+hash(manifest),size:manifest.length,platform:{os:'linux',architecture:'amd64'}}]}));
-  const target={image:'ghcr.io/thestateofwhere/zevyrn',version:'1.2.4',sourceCommit:source,indexDigest:'sha256:'+hash(index),platform:'linux/amd64',platformDigest:'sha256:'+hash(manifest),configDigest:'sha256:'+hash(configBytes)};
+  const target={image:'ghcr.io/thestateofwhere/zevyrn',version:expectedVersion,sourceCommit:source,indexDigest:'sha256:'+hash(index),platform:'linux/amd64',platformDigest:'sha256:'+hash(manifest),configDigest:'sha256:'+hash(configBytes)};
   return {target,index,manifest,config:configBytes};
 }
+
+// Exercise the real prior-latest parser and write coordinator, without a registry.
+test('authenticated older latest and current candidate keep separate environment contracts and publication order',async()=>{
+  const older=monitorFixture(c=>{c.config.Env=c.config.Env.map(v=>v==='NGINX_VERSION=1.30.9'?'NGINX_VERSION=1.30.8':v);},'1.2.5'),candidate=monitorFixture(()=>{},version);
+  assert.equal(publishedMetadata(older.index,older.manifest,older.config,older.target).version,'1.2.5');
+  assert.equal(publishedMetadata(candidate.index,candidate.manifest,candidate.config,candidate.target,'candidate').version,version);
+  const t=aliasTransport(candidate.target,{tags:['1.2.5','latest'],latest:null});let latest=older,verified=false;const approvals=[];
+  const blobs=new Map();for(const f of [older,candidate]){blobs.set('manifests/'+f.target.platformDigest,f.manifest);blobs.set('blobs/'+f.target.configDigest,f.config);}
+  const read=async path=>{
+    if(path==='tags/list?n=100')return {body:{name:'thestateofwhere/zevyrn',tags:t.state.tags},link:null};
+    const bytes=path==='manifests/latest'?latest.index:path==='manifests/1.2.5'?older.index:path==='manifests/'+version?candidate.index:blobs.get(path);assert(bytes,path);return {bytes,body:JSON.parse(bytes),link:null};
+  };
+  t.io.state=()=>stableRegistryState(read,verified?candidate.target:undefined,async target=>{assert.deepEqual(target,older.target);approvals.push(target);});
+  const copy=t.io.copy;t.io.copy=async tag=>{await copy(tag);if(tag==='latest')latest=candidate;};
+  t.io.verify=async tag=>{assert(t.state.tags.includes(tag));const f=tag==='latest'?latest:candidate;assert.equal(publishedMetadata(f.index,f.manifest,f.config,f.target,'candidate').indexDigest,candidate.target.indexDigest);verified=true;};
+  const before=Buffer.from(older.config);const result=await publishStable(candidate.target,false,t.io);
+  assert.equal(result.result,'success');assert(approvals.length>0);assert.deepEqual(t.writes.map(w=>w.tag),[version,'latest']);assert.deepEqual(older.config,before);
+});
+
+test('candidate still rejects each dependency environment change and added or missing environment entries',()=>{
+  const current=config();validateConfig(current,source);
+  for(const replacement of ['NGINX_VERSION=1.30.8','NJS_VERSION=9.8.7','PKG_RELEASE=2','ACME_VERSION=9.8.7']){
+    const changed=clone(current),key=replacement.split('=')[0];changed.config.Env=changed.config.Env.map(v=>v.startsWith(key+'=')?replacement:v);
+    assert.throws(()=>validateConfig(changed,source),e=>diagnosticCode(e)==='OCI_RUNTIME_CONFIG_INVALID'&&imageDiagnostic(e).imageContext==='candidate');
+    const f=monitorFixture(c=>{c.config.Env=changed.config.Env;},version);assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,f.target,'candidate'));
+  }
+  for(const env of [current.config.Env.slice(1),[...current.config.Env,'EXTRA_VERSION=1.2.3']]){const c=clone(current);c.config.Env=env;assert.throws(()=>validateConfig(c,source));}
+});
+
+test('historical configuration values remain digest-bound without inheriting future candidate dependency contracts',()=>{
+  for(const mutate of [c=>{c.config.Env=c.config.Env.map(v=>v==='NJS_VERSION=1.0.2'?'NJS_VERSION=0.9.0':v);},c=>{c.config.Env.push('OPTIONAL_MODULE_VERSION=0.2.0');},c=>{c.config.Env=c.config.Env.map(v=>v==='PKG_RELEASE=1'?'PKG_RELEASE=2':v);}]){
+    const f=monitorFixture(mutate,'1.2.5');assert.equal(publishedMetadata(f.index,f.manifest,f.config,f.target).indexDigest,f.target.indexDigest);
+    assert.throws(()=>validateConfig(JSON.parse(f.config),source,'1.2.5'));
+    const changed=JSON.parse(f.config);changed.config.Env.push('TOKEN=fixture-secret');assert.throws(()=>publishedMetadata(f.index,f.manifest,Buffer.from(JSON.stringify(changed)),f.target));
+  }
+});
+
+test('historical digest, source metadata and all common hardening invariants still fail closed',()=>{
+  for(const mutate of [c=>c.config.User='0',c=>c.config.WorkingDir='/other',c=>c.config.StopSignal='SIGTERM',c=>c.config.Entrypoint=['sh'],c=>c.config.Cmd=['other'],c=>c.config.ExposedPorts={'80/tcp':{}},c=>c.config.Healthcheck.Retries=1,c=>c.config.Labels['org.opencontainers.image.revision']=tree,c=>c.config.Labels['org.opencontainers.image.source']='https://example.invalid',c=>c.config.Env.push('NGINX_VERSION=1.30.8'),c=>{c.config.Env=c.config.Env.map(v=>v.startsWith('PATH=')?'PATH=/unsafe':v);}]){
+    const f=monitorFixture(mutate,'1.2.5');assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,f.target));
+  }
+  const f=monitorFixture(()=>{},'1.2.5');for(const key of ['indexDigest','platformDigest','configDigest'])assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,{...f.target,[key]:sha}));
+});
+
+test('historical image parser success never substitutes for publication provenance or immutable tag collision checks',async()=>{
+  const f=monitorFixture(c=>{c.config.Env.push('OPTIONAL_MODULE_VERSION=0.2.0');},'1.2.5');const t=aliasTransport({version,indexDigest:sha,sourceCommit:source},{tags:[],latest:null});
+  const map=new Map([['tags/list?n=100',{body:{name:'thestateofwhere/zevyrn',tags:['1.2.5','latest']},link:null}],['manifests/latest',{bytes:f.index,body:JSON.parse(f.index)}],['manifests/1.2.5',{bytes:f.index,body:JSON.parse(f.index)}],['manifests/'+f.target.platformDigest,{bytes:f.manifest,body:JSON.parse(f.manifest)}],['blobs/'+f.target.configDigest,{bytes:f.config,body:JSON.parse(f.config)}]]);
+  let approved=0;t.io.state=()=>stableRegistryState(async path=>map.get(path),undefined,async()=>{approved++;throw Error('Unapproved historical config digest');});await assert.rejects(publishStable({version,indexDigest:sha,sourceCommit:source},false,t.io));assert.equal(approved,1);assert.equal(t.writes.length,0);
+  const corrupt=new Map(map);corrupt.set('blobs/'+f.target.configDigest,{bytes:Buffer.from('{}'),body:{}});
+  await assert.rejects(stableRegistryState(async path=>corrupt.get(path),undefined,async()=>{}),e=>diagnosticCode(e)==='PUBLISHED_IMAGE_METADATA_INVALID'&&imageDiagnostic(e).imageContext==='historical'&&imageDiagnostic(e).invariant==='registry-image-identity');
+  const collision=aliasTransport({version,indexDigest:sha,sourceCommit:source},{tags:[version],latest:null});await assert.rejects(publishStable({version,indexDigest:sha,sourceCommit:source},false,collision.io),/already exists/);assert.equal(collision.writes.length,0);
+});
+
+test('historical and candidate failures expose only typed sanitized phase and invariant diagnostics',()=>{
+  const secret='TOKEN=fixture-secret-do-not-print',c=config();c.config.Env[1]='NGINX_VERSION=1.30.8';c.config.Env.push(secret);let error;
+  try{validateConfig(c,source);}catch(e){error=e;}
+  const diagnostic=imageDiagnostic(error);assert.equal(diagnostic.phase,'runtime-configuration');assert.equal(diagnostic.imageContext,'candidate');assert.equal(diagnostic.invariant,'exact-current-environment');assert.equal(diagnostic.expected.NGINX_VERSION,'1.30.9');assert.equal(diagnostic.actual.NGINX_VERSION,'1.30.8');assert(!JSON.stringify(diagnostic).includes(secret));
+  c.config.Env[1]='NGINX_VERSION='+secret;try{validateConfig(c,source);}catch(e){assert.equal(imageDiagnostic(e).actual.NGINX_VERSION,null);assert(!JSON.stringify(imageDiagnostic(e)).includes(secret));}
+  const f=monitorFixture(c=>{c.config.Env=c.config.Env.map(v=>v.startsWith('PATH=')?'PATH='+secret:v);},'1.2.5');assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,f.target),e=>{assert.equal(diagnosticCode(e),'HISTORICAL_RUNTIME_CONFIG_INVALID');assert.equal(imageDiagnostic(e).imageContext,'historical');assert(!JSON.stringify(imageDiagnostic(e)).includes(secret));return true;});
+  const good=monitorFixture();assert.throws(()=>publishedMetadata(Buffer.from('{}'),good.manifest,good.config,good.target),e=>imageDiagnostic(e).invariant==='digest-and-descriptor-bindings');
+  assert.equal(imageDiagnostic(Object.assign(new Error(secret),{imageContext:'candidate',invariant:secret})),null);
+});
+
 function monitoringRecordFixture() {
   const f=monitorFixture(),start=new Date(now-600000).toISOString();
   const env={GITHUB_REPOSITORY:repository,GITHUB_SHA:source,GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'schedule',GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/quality-security.yml@refs/heads/main`,GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:'2'};
@@ -419,6 +482,16 @@ test('CLI inspection failures emit one safe code, retain sanitized results and e
   const fallback=spawnSync(process.execPath,['scripts/release-integrity.mjs','TOKEN=fixture-secret'],{encoding:'utf8'});
   assert.equal(fallback.status,1);assert.equal(fallback.stdout,'');assert.equal(fallback.stderr.trim(),'RELEASE_INTEGRITY_UNEXPECTED');
 });
+test('actual CLI emits sanitized candidate configuration diagnostics without arbitrary environment contents',sourceCheckoutOnly,()=>{
+  const secret='TOKEN=fixture-secret-do-not-print',root=mkdtempSync(join(tmpdir(),'zevyrn-config-diagnostic-')),input=join(root,'files'),archive=join(root,'image.tar');mkdirSync(input);
+  const fixture=graph(m=>{m.config.config.Env[1]='NGINX_VERSION=1.30.8';m.config.config.Env.push(secret);});
+  for(const [name,bytes] of fixture.members){const file=join(input,name);mkdirSync(resolve(file,'..'),{recursive:true});writeFileSync(file,bytes);}
+  const tar=spawnSync('tar',['-cf',archive,'-C',input,...fixture.members.keys()],{encoding:'utf8'});assert.equal(tar.status,0,tar.stderr);
+  const env={...process.env,GITHUB_SHA:source};delete env.QUALIFICATION_KIND;delete env.QUALITY_SOURCE;
+  const result=spawnSync(process.execPath,['scripts/release-integrity.mjs','inspect',archive,join(root,'identity.json'),join(root,'diagnostic.json')],{env,encoding:'utf8'});
+  assert.equal(result.status,1);assert.equal(result.stdout,'');assert(!result.stderr.includes(secret));const lines=result.stderr.trim().split(/\r?\n/);assert.equal(lines[0],'OCI_RUNTIME_CONFIG_INVALID');const details=JSON.parse(lines[1]);assert.equal(details.imageContext,'candidate');assert.equal(details.invariant,'exact-current-environment');assert.equal(details.actual.NGINX_VERSION,'1.30.8');
+});
+
 test('CLI diagnostic evidence contains only archive hash, validated index digest and sanitized tool identities',()=>{
   const directory=mkdtempSync(join(tmpdir(),'zevyrn-failed-evidence-')),archive=join(directory,'archive'),metadata=join(directory,'metadata'),output=join(directory,'diagnostics.json');
   writeFileSync(archive,'synthetic archive fixture');writeFileSync(metadata,JSON.stringify({'containerimage.digest':sha,secret:'TOKEN=fixture-secret'}));

@@ -1,4 +1,22 @@
-# Zevyrn 1.2.6 - runtime security maintenance candidate - not yet published
+# Zevyrn 1.2.7 - publication recovery candidate - not yet published
+
+- Corrects publication validation of an authenticated older latest image without
+  applying the new candidate's dependency-version environment to it. Historical
+  digest/source authentication and common hardening requirements remain enforced;
+  the current candidate still requires its exact reviewed configuration.
+- Adds sanitized image-validation diagnostics and cross-version publication
+  regression coverage. No credentials or arbitrary environment values are logged.
+- Retains the complete v1.2.6 Nginx/BusyBox/OpenSSL security remediation and all
+  existing runtime, compiler-integrity and protected publication requirements.
+- v1.2.6 was qualified but was not published because of this release-tooling defect
+  ([failed run](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50344445806)).
+  Its source tag and failed workflow remain unchanged; no v1.2.6 image will be
+  published retroactively. The currently published stable image remains v1.2.5.
+
+No application functionality, visual design or deployment requirements change.
+Final v1.2.7 image acceptance and publication remain subject to the existing gates.
+
+# Zevyrn 1.2.6 - qualified but not published
 
 - Refreshes the official Nginx stable Alpine base to 1.30.9 at immutable index
   `sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce`.

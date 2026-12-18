@@ -242,8 +242,8 @@ output label with `pull_policy: never`; it does not select the published v1.2.4
 image or determine application metadata. They build the selected source version.
 
 In the published v1.2.5 checkout above, the standalone `compose.zevyrn.yaml`
-builds the local `zevyrn:1.2.5-local` image. The pending v1.2.6 source labels its
-standalone build `zevyrn:1.2.6-local`. This source-build example does not pull
+builds the local `zevyrn:1.2.5-local` image. The pending v1.2.7 source labels its
+standalone build `zevyrn:1.2.7-local`. This source-build example does not pull
 the GHCR application image or use
 `ZEVYRN_IMAGE`. It needs no environment file with its defaults. If needed, set
 `ZEVYRN_PORT` in your own `.env` to an available host port; it defaults to 18080
