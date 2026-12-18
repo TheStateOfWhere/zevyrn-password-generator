@@ -7,24 +7,39 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement.
 
-## Pending v1.2.7 publication recovery candidate
-
-This source prepares v1.2.7, retaining the v1.2.6 Nginx/BusyBox security fixes and
-correcting historical-image validation during publication. v1.2.6 was qualified
-but not published; preserve its source tag and failed run. Neither candidate is
-currently published. Keep monitoring and stable installation references on v1.2.5
-until successful protected publication establishes new immutable image identities.
-Use the existing PR/main quality checks and tag-driven owner-approved release
-process. No release subsystem, freshness exception or protection change is added.
-
 ## Current published security maintenance release
+
+Published v1.2.7 source tag resolves to `736fa1190a8e2af6ba0f961d23308d95189164fd`
+(tree `5416223e9b802250e5a4a3ec1e763152744a3d0f`).
+[Release run 50351850112, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50351850112)
+passed qualification, owner-approved protected authentication/revalidation,
+immutable publication, latest advancement and separate anonymous Docker Engine
+version/digest/latest pulls. Both `:1.2.7` and `:latest` select
+`sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
+Qualified artifact 17251551385 was promoted without rebuilding. Publication and
+consumer artifacts are 17252235642 and 17250414434. Later documentation/monitoring
+main commits do not change this image's source commit.
+
+The runtime contains nginx 1.30.9-r1, busybox/busybox-binsh/ssl_client 1.37.0-r35
+and libcrypto3/libssl3/openssl 3.5.10-r0. Qualification reported zero runtime
+vulnerabilities and zero secrets; the builder passed the unchanged advisory
+policy. These are dated results, not a permanent vulnerability-free guarantee.
+The cross-version publication validator correction is verified: authenticated
+historical images retain identity/common hardening checks without inheriting the
+candidate's exact dependency environment. Strict candidate checks remain enforced.
+v1.2.6 was qualified but not published; preserve its source tag and failed run
+50344445806, with no retroactive image publication. Consumer verification does not
+establish application startup, deployment acceptance or deferred-ledger disposition.
+
+## Historical v1.2.5 security maintenance release
 
 Published v1.2.5 source tag resolves to `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`
 (tree `58ea8767b7508bd8d5594529df918bc8d1d7bd1f`).
 [Release run 46999352146, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46999352146)
 passed genuine qualification, owner-approved protected revalidation, immutable
 publication, guarded latest advancement and separate anonymous Engine pulls.
-Both `:1.2.5` and `:latest` select `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+At that publication, both `:1.2.5` and `:latest` selected `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+The immutable `:1.2.5` digest remains unchanged; `:latest` now follows v1.2.7.
 Qualified artifact 15668753693 was promoted without rebuilding. Publication and
 consumer artifacts are 15670291152 and 15671055527. Later metadata/documentation
 main commits do not change this image's source commit.
@@ -497,9 +512,9 @@ Only this job runs on that schedule. The existing Monday 07:23 UTC source builds
 PR/main validation and ordinary manual quality runs remain separate, with the
 monitoring job skipped. Its concurrency lane cannot cancel source validation.
 
-The reviewed target is `.github/published-image.json`: public v1.2.5, published
-source `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`, Linux/amd64 OCI index
-`sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+The reviewed target is `.github/published-image.json`: public v1.2.7, published
+source `736fa1190a8e2af6ba0f961d23308d95189164fd`, Linux/amd64 OCI index
+`sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
 Platform-manifest and configuration pins come from the accepted release evidence.
 Future accepted releases require a reviewed target update; neither main's version
 nor a mutable registry tag automatically selects a new target.

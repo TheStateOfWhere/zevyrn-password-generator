@@ -1,6 +1,6 @@
 # Docker installation
 
-These instructions target the **published Zevyrn v1.2.5 stable image** from the
+These instructions target the **published Zevyrn v1.2.7 stable image** from the
 [canonical GitHub repository](https://github.com/TheStateOfWhere/zevyrn-password-generator).
 See [release notes](RELEASE-NOTES.md) for its exact source, immutable image digest
 and accepted publication results. PR and verification-only artifacts cannot be
@@ -42,10 +42,10 @@ these files. Existing installations keep their original files; the repository-ro
 as `compose.yaml` in a separate deployment directory.
 
 Recommended moving stable image: **`ghcr.io/thestateofwhere/zevyrn:latest`**, Linux/amd64.
-Current stable version: **1.2.5**, also available as the immutable version tag
-`ghcr.io/thestateofwhere/zevyrn:1.2.5`.
-Source commit: `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`.
-Immutable OCI index: `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+Current stable version: **1.2.7**, also available as the immutable version tag
+`ghcr.io/thestateofwhere/zevyrn:1.2.7`.
+Source commit: `736fa1190a8e2af6ba0f961d23308d95189164fd`.
+Immutable OCI index: `sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
 Security results in [release notes](RELEASE-NOTES.md) are dated observations,
 not a guarantee against future findings.
 The repository and image are public; running instances must remain private/internal.
@@ -94,11 +94,11 @@ ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:latest
 
 Leave the image override unset or choose `latest` to follow approved stable
 releases after explicit pull/up commands. To stay on one version, use
-`ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5`. For exact version-plus-digest
+`ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.7`. For exact version-plus-digest
 pinning, use this alternative `.env` value. Do not use a PR artifact digest:
 
 ```dotenv
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5@sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.7@sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f
 ```
 
 Shell variables override `.env`; keep the same settings for every command.
@@ -228,10 +228,10 @@ canonical repository, enter that checkout and select the exact reviewed source:
 ```sh
 git clone https://github.com/TheStateOfWhere/zevyrn-password-generator.git
 cd zevyrn-password-generator
-git checkout --detach 3ecffee2c85e5bf88b4cfb63921e75d52771d4ca
+git checkout --detach 736fa1190a8e2af6ba0f961d23308d95189164fd
 ```
 
-This example selects the exact reviewed source of published v1.2.5, including
+This example selects the exact reviewed source of published v1.2.7, including
 the portable-build correction. Later documentation-only main commits do not
 change that published application source identity.
 For another version, deliberately select an approved tag or full reviewed commit
@@ -241,9 +241,8 @@ The Traefik/Caddy source-build examples retain `zevyrn:1.2.4-local` as a local
 output label with `pull_policy: never`; it does not select the published v1.2.4
 image or determine application metadata. They build the selected source version.
 
-In the published v1.2.5 checkout above, the standalone `compose.zevyrn.yaml`
-builds the local `zevyrn:1.2.5-local` image. The pending v1.2.7 source labels its
-standalone build `zevyrn:1.2.7-local`. This source-build example does not pull
+In the published v1.2.7 checkout above, the standalone `compose.zevyrn.yaml`
+builds the local `zevyrn:1.2.7-local` image. This source-build example does not pull
 the GHCR application image or use
 `ZEVYRN_IMAGE`. It needs no environment file with its defaults. If needed, set
 `ZEVYRN_PORT` in your own `.env` to an available host port; it defaults to 18080

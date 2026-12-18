@@ -1,20 +1,37 @@
-# Zevyrn 1.2.7 - publication recovery candidate - not yet published
+# Zevyrn 1.2.7 — runtime security maintenance and publication recovery — published
 
+- Updates the official Nginx stable Alpine runtime to nginx 1.30.9-r1 and
+  busybox, busybox-binsh and ssl_client to 1.37.0-r35. Retains the OpenSSL
+  3.5.10-r0 security floors (libcrypto3, libssl3 and openssl).
+- Fresh release qualification found zero runtime vulnerabilities and zero secrets;
+  all 21 previously reported runtime vulnerability occurrences were absent.
+  These are dated scan results, not a permanent vulnerability-free guarantee.
 - Corrects publication validation of an authenticated older latest image without
   applying the new candidate's dependency-version environment to it. Historical
-  digest/source authentication and common hardening requirements remain enforced;
-  the current candidate still requires its exact reviewed configuration.
-- Adds sanitized image-validation diagnostics and cross-version publication
-  regression coverage. No credentials or arbitrary environment values are logged.
-- Retains the complete v1.2.6 Nginx/BusyBox/OpenSSL security remediation and all
-  existing runtime, compiler-integrity and protected publication requirements.
-- v1.2.6 was qualified but was not published because of this release-tooling defect
-  ([failed run](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50344445806)).
+  digest/source authentication and common hardening remain enforced; the current
+  candidate still requires its exact reviewed configuration.
+- Adds sanitized image-validation diagnostics and seven cross-version publication
+  regression tests. No credentials or arbitrary environment values are logged.
+- Complete source/compiler, Compose, container hardening, health, shutdown, SBOM
+  and image-binding checks passed, including all eight archive-bound browser suites.
+- Owner-approved protected publication promoted the qualified artifact without
+  rebuilding, advanced Docker `latest` and preserved historical version digests.
+  Separate anonymous Docker Engine version/digest/latest pulls passed.
+- v1.2.6 was qualified but not published because of the corrected release-tooling
+  defect ([failed run](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50344445806)).
   Its source tag and failed workflow remain unchanged; no v1.2.6 image will be
-  published retroactively. The currently published stable image remains v1.2.5.
+  published retroactively.
 
-No application functionality, visual design or deployment requirements change.
-Final v1.2.7 image acceptance and publication remain subject to the existing gates.
+No intended application functionality, visual design or deployment requirement
+changes. Supported deployments remain private/internal networks or localhost only.
+Consumer pulls do not establish application startup or FNXA-DK02 upgrade acceptance.
+
+Published image: `ghcr.io/thestateofwhere/zevyrn:1.2.7` (Linux/amd64).
+Moving stable alias: `ghcr.io/thestateofwhere/zevyrn:latest`.
+Source tag `v1.2.7`: `736fa1190a8e2af6ba0f961d23308d95189164fd`.
+Immutable OCI index: `sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
+[Successful publication and consumer verification](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50351850112).
+[Installation and updates](INSTALLATION.md) use the normal Compose procedure.
 
 # Zevyrn 1.2.6 - qualified but not published
 
@@ -31,10 +48,9 @@ Final v1.2.7 image acceptance and publication remain subject to the existing gat
 - Coordinates application and local source-build metadata as 1.2.6. No intended
   application functionality, visual design or deployment requirement changes.
 
-This source candidate is not a published release. Final package versions and
-fresh scan results must be confirmed against the built runtime image by the
-existing quality and protected release workflows. Current published stable
-remains 1.2.5; its immutable tags, image digests and historical notes are unchanged.
+This version was qualified but not published; publication failed before any
+image copy. It is superseded by published v1.2.7 above. The v1.2.6 source tag
+and failed workflow are preserved, as are all historical published image digests.
 
 # Zevyrn 1.2.5 — runtime security maintenance — published
 

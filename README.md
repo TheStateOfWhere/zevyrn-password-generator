@@ -2,8 +2,8 @@
 
 **Secure passwords. Easy on the eyes.**
 
-Current published stable version: **1.2.5**, available as
-`ghcr.io/thestateofwhere/zevyrn:latest` or `:1.2.5` for **Linux/amd64**.
+Current published stable version: **1.2.7**, available as
+`ghcr.io/thestateofwhere/zevyrn:latest` or `:1.2.7` for **Linux/amd64**.
 
 Generate passwords in your browser with Readable, Strong Random and Custom Policy
 profiles, single-password and batch views, copying controls, Large Text and five
@@ -74,13 +74,13 @@ route if present. Zevyrn does not automatically update running containers.
 digest selections remain pinned until you change them. Optional `.env` selections:
 
 ```dotenv
-# Hold version 1.2.5 instead of following latest:
-ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.5
+# Hold version 1.2.7 instead of following latest:
+ZEVYRN_IMAGE=ghcr.io/thestateofwhere/zevyrn:1.2.7
 ```
 
 For exact selection, use
-`ghcr.io/thestateofwhere/zevyrn:1.2.5@sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
-This index belongs to published source `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`.
+`ghcr.io/thestateofwhere/zevyrn:1.2.7@sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
+This index belongs to published source `736fa1190a8e2af6ba0f961d23308d95189164fd`.
 
 An existing version/digest-pinned deployment needs an intentional one-time change
 of its image selection to `ghcr.io/thestateofwhere/zevyrn:latest` to follow stable
