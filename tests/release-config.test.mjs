@@ -145,18 +145,30 @@ test('actual scanner shell blocks reject bad bytes and executed versions before 
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 
-test('Dependabot checks exactly three root ecosystems weekly with both maintained workflows eligible',sourceCheckoutOnly,async()=>{
+test('Dependabot keeps three weekly ecosystems, prompt security updates and separately reviewed compiler changes',sourceCheckoutOnly,async()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const config=yaml.parse(await read('.github/dependabot.yml'));
   assert.deepEqual(Object.keys(config).sort(),['updates','version']);assert.equal(config.version,2);
   assert(Array.isArray(config.updates));assert.equal(config.updates.length,3);
   assert.deepEqual(config.updates.map(update=>update['package-ecosystem']).sort(),['docker','github-actions','npm']);
   for(const update of config.updates){
-    const keys=['directory','package-ecosystem','schedule'];
-    // No groups, dependency-name ignores, credentials, custom update hooks or alternate targets.
+    const keys=['directory','open-pull-requests-limit','package-ecosystem','schedule'];
+    if(update['package-ecosystem']!=='docker')keys.push('groups');
+    // No ignored dependencies, credentials, custom hooks, cooldown or alternate targets.
     assert.deepEqual(Object.keys(update).sort(),keys.sort());
-    assert.equal(update.directory,'/');assert.deepEqual(update.schedule,{interval:'weekly'});
+    assert.equal(update.directory,'/');assert.deepEqual(update.schedule,{interval:'weekly',day:'monday',time:'09:00',timezone:'Etc/UTC'});
   }
+  const byEcosystem=Object.fromEntries(config.updates.map(update=>[update['package-ecosystem'],update]));
+  assert.equal(byEcosystem.npm['open-pull-requests-limit'],3);
+  assert.equal(byEcosystem.docker['open-pull-requests-limit'],2);
+  assert.equal(byEcosystem['github-actions']['open-pull-requests-limit'],3);
+  assert.deepEqual(byEcosystem.npm.groups,{
+    'npm-maintenance':{'applies-to':'version-updates',patterns:['*'],'exclude-patterns':['@typescript/typescript6'],'update-types':['minor','patch']},
+    'npm-security':{'applies-to':'security-updates',patterns:['*']}
+  });
+  assert.deepEqual(byEcosystem['github-actions'].groups,{
+    'actions-maintenance':{'applies-to':'version-updates',patterns:['*'],'update-types':['minor','patch']}
+  });
   const workflows=(await readdir(new URL('../.github/workflows/',import.meta.url))).filter(file=>/\.ya?ml$/.test(file)).map(file=>'.github/workflows/'+file);
   assert.deepEqual(workflows.sort(),['.github/workflows/quality-security.yml','.github/workflows/release.yml']);
   const uses=async path=>{
