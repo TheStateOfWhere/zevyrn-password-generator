@@ -7,6 +7,68 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement.
 
+## Deterministic dependency metadata updates
+
+Use the reviewed Node/npm toolchain and a full Git source checkout. Run the
+offline utility **before committing** dependency changes, with the reviewed
+starting commit at HEAD. It reads one fixed HEAD revision, never a supplied
+artifact, arbitrary revision, network service or registry credential.
+
+```sh
+node scripts/sync-dependencies.mjs check
+node scripts/sync-dependencies.mjs write
+node scripts/sync-dependencies.mjs check
+git diff --check
+git diff
+```
+
+`check` exits 1 for inconsistent derived metadata. `write` plans and validates
+all managed inputs before writing; repeat execution is a no-op. JSON diagnostics
+contain fixed classifications and allowlisted paths, not input snippets. A no-op
+means no managed metadata needs writing, not that the entire checkout is clean.
+Inspect the diff after any I/O failure before retrying.
+
+Authoritative inputs are:
+
+- `package.json` for the application version and direct npm dependencies, and
+  the standard npm-generated `package-lock.json` for resolved dependency identity.
+- `scripts/dependency-metadata.json` for the reviewed stable Nginx image/index,
+  Linux/amd64 platform digest, exact base environment and existing package floors.
+- The reviewed HEAD compiler catalog/verifier and compiler lock entries for
+  already approved compiler artifacts. These are trust inputs, not generated
+  dependency approval.
+
+For a reviewed noncompiler npm update, use the standard package manager first
+(for example `npm install --save-dev --save-exact playwright@<reviewed-version>
+--ignore-scripts` as one command), then run the utility before committing. It
+rejects uncoordinated locks and rebinds only the project/lock hashes and catalog
+pin when the complete approved compiler records and lock entries are unchanged.
+The redundant Playwright version literal is no longer a second compiler policy;
+its exact project/lock bytes remain authenticated. Actual compiler bytes must
+still pass `verify-compiler.mjs`. A compiler dependency/artifact, verifier logic,
+dependency-set or unrelated project-policy change requires separate review;
+this utility does not qualify it. Existing bot commits with stale catalog
+bindings must first be reviewed against a valid starting source, not used as
+their own trusted baseline.
+
+For a future reviewed runtime patch, edit the runtime metadata record with
+independently verified official image/platform identities and required floors,
+then synchronize. The current stable Nginx minor track, package set, PATH and
+environment keys are preserved; downgrade or unsupported-format inputs fail
+closed. The utility coordinates Dockerfile pins/floors/environment, exact
+candidate validation, named current-candidate test snapshots and hosted package
+checks. Historical image fixtures are outside those derived sections. Base
+availability, actual installed packages, signatures, vulnerability results and
+compatibility still require normal CI; metadata is not image qualification.
+
+Application version synchronization updates the lock roots, OCI label, displayed
+version, standalone local build label and source-only rename guidance. Published
+README/installation pins, release notes and monitoring identity are intentionally
+unchanged until successful publication synchronization. Builder-image and hosted
+Node/tool pins retain their distinct roles; upgrades are not silently coupled.
+No version, dependency, scanner or security threshold changes are made merely by
+adding this utility. No automatic maintenance PR, merge or publication is added.
+
 ## Current published security maintenance release
 
 Published v1.2.7 source tag resolves to `736fa1190a8e2af6ba0f961d23308d95189164fd`
