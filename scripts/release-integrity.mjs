@@ -807,7 +807,13 @@ export async function authenticatePackets(root,selection){
   releaseFreshness(selection.startedAt,await readJSON(resolve(runtime,'scanner-version.json')),Date.now(),false,false);
   return identity;
 }
+export function requestedQualityRun(env){
+  const requested=env.QUALITY_RUN_ID?Number(env.QUALITY_RUN_ID):undefined;
+  if(env.GITHUB_EVENT_NAME==='workflow_dispatch')assert(Number.isSafeInteger(requested)&&requested>0,'EXACT_MAIN_QUALITY_RUN_REQUIRED');
+  if(requested!==undefined)positive(requested);return requested;
+}
 async function combinedResolve(output){
+  const requested=requestedQualityRun(process.env);
   const env=process.env,source=run('git',['rev-parse','HEAD']).toString().trim(),tree=run('git',['rev-parse','HEAD^{tree}']).toString().trim();
   const ancestor=spawnSync('git',['merge-base','--is-ancestor',source,'origin/main']).status===0;
   const entry=combinedEntry(env,source,tree,ancestor);
@@ -818,7 +824,6 @@ async function combinedResolve(output){
   const releaseRun=currentRun(entry.runId);assert(releaseRun.workflow_id===workflow.id&&releaseRun.head_sha===source&&releaseRun.run_attempt===entry.runAttempt&&releaseRun.repository?.id===repositoryId&&releaseRun.head_repository?.id===repositoryId&&releaseRun.path===releaseWorkflow);
   assert(releaseRun.event===entry.event&&releaseRun.head_branch===(entry.publish?`v${version}`:'main'));
   entry.startedAt=releaseRun.run_started_at;assert(Number.isFinite(Date.parse(entry.startedAt)));
-  const requested=env.QUALITY_RUN_ID?Number(env.QUALITY_RUN_ID):undefined;
   const selection=await resolveQualitySelection(entry,requested);
   if(entry.publish)validateSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
   await writeJSON(output,{entry,selection});
@@ -909,7 +914,7 @@ export async function publishStable(target,io){
   }catch(error){outcome.result='failure';outcome.classification=outcome.versionPublication==='verified'?'ALIAS_OR_CONSUMER_PARTIAL_FAILURE':'PUBLICATION_OR_AUTHORIZATION_FAILURE';throw error;}
   finally{await io.record(outcome);}
 }
-async function registryReader(){
+export async function registryReader(){
   const prefix='https://ghcr.io/v2/thestateofwhere/zevyrn/';
   const credentials=await fetch('https://ghcr.io/token?service=ghcr.io&scope=repository:thestateofwhere/zevyrn:pull',{signal:AbortSignal.timeout(30000)});
   assert(credentials.ok,'Anonymous registry negotiation failed');const token=(await credentials.json()).token;assert(typeof token==='string'&&token.length>0);
@@ -921,7 +926,7 @@ async function registryReader(){
     assert(response.ok,'Registry metadata unavailable');return {bytes,body:json(bytes),link:response.headers.get('link')};
   };
 }
-async function registryIdentity(read,reference,imageContext='historical'){
+export async function registryIdentity(read,reference,imageContext='historical'){
   try{
   const index=await read('manifests/'+reference);if(!index)return null;
   const runtime=index.body.manifests?.filter(m=>m.platform?.os==='linux'&&m.platform?.architecture==='amd64');assert(runtime?.length===1);sha(runtime[0].digest);

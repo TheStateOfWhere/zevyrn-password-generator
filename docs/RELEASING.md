@@ -169,7 +169,7 @@ Node/tool pins retain their distinct roles; upgrades are not silently coupled.
 No version, dependency, scanner or security threshold changes are made merely by
 adding this utility. No automatic maintenance PR, merge or publication is added.
 
-## Current published security maintenance release
+## Historical v1.2.7 publication record
 
 Published v1.2.7 source tag resolves to `736fa1190a8e2af6ba0f961d23308d95189164fd`
 (tree `5416223e9b802250e5a4a3ec1e763152744a3d0f`).
@@ -252,11 +252,75 @@ not a stable-SemVer validator or a tag-creation restriction. Any such change
 requires separate review of protected tag creation and the source/tag validators,
 while retaining the required owner reviewer. SM-04 changes no environment rule.
 
-SM-05's integration point is successful anonymous consumer verification, using
-the already authenticated version/source/index/platform/config tuple. Metadata
-synchronization must be independently retryable without republishing images.
-GitHub Release creation and documentation/monitoring updates remain manual until
-separately implemented; no SM-05 automation is included here.
+SM-05 implements the post-consumer synchronization path below, initially with
+its privileged writer hard-disabled. No live synchronization is implied by CI.
+
+## SM-05 automated post-publication synchronization (writer disabled)
+
+The existing release workflow adds `synchronization-plan` after successful
+anonymous consumers. It checks out reviewed current main, requires its successful
+source CI and authenticates the exact original release run/attempt, successful
+resolve/qualification/protected publication/consumer jobs, source tag and tree,
+publication and consumer artifact IDs/digests, native ZIP entries and checksums.
+It binds the sealed OCI index to anonymous consumer configuration identity and
+registry index/platform/config bytes. PR and verification artifacts never qualify.
+Historical v1.2.6's failed publication cannot authorize synchronization.
+
+The separate `synchronization-write` job is **hard-disabled by a literal false
+gate**. An owner-reviewed activation PR must remove that gate before the next
+legitimate release; no settings or new credentials are required. It uses only
+contents/write, pull-requests/write and actions/read, with no packages authority,
+publication environment, approval or merge operation. Both jobs execute main code,
+not code from the release candidate or generated branch. The writer authenticates
+its same-run plan artifact and independently recomputes it before writes.
+
+After activation, standard `gh release create --verify-tag` uses the existing tag,
+deterministic factual notes and a link to that exact tag's version-specific notes.
+It never uploads new release assets. Matching existing published releases are
+preserved; mismatched source/digest/title/tag, drafts and prereleases stop for
+review. Latest designation follows authenticated successful publication order,
+never mutable Docker latest alone. Older retries cannot downgrade newer metadata.
+
+One normal per-version `automation/release-synchronization-vX.Y.Z` PR updates only
+README.md, INSTALLATION.md, RELEASE-NOTES.md, docs/RELEASING.md and the full reviewed
+.github/published-image.json tuple. Historical notes are retained beneath an
+explicit current-publication summary. No dependency or application version is
+changed by synchronization; SM-02 remains the dependency/source-version updater.
+Existing matching PRs/branches are reused; unexpected files, human changes or
+conflicting state stop safely. Git API commits use fast-forward updates only.
+Owner workflow-execution approval may be required for GITHUB_TOKEN-created PRs;
+use GitHub's Approve workflows to run action, then require both normal checks and
+normal protected merge. No auto-approval or auto-merge is included.
+
+The workflow's existing publication concurrency lane serializes synchronization
+and recovery too. After a partial Release/PR failure, dispatch the same release
+workflow **on main**, operation `synchronize`, `synchronization_run_id` set to the
+original publication run. `quality_run_id` is unnecessary for synchronization;
+it remains mandatory in code for manual verify/release operations. This route
+skips qualification, protected publication and consumers, using retained successful
+original evidence without renewing promotion freshness or owner approval. It
+cannot rebuild, republish, move a tag or substitute artifacts. Missing/expired
+artifacts stop recovery; preserve the image and use owner-reviewed metadata
+reconciliation rather than rerunning publication. Existing matching Release and
+already-synchronized documents are no-ops. Main movement requires a fresh sync
+plan; conflicting/human-edited branches require owner review. A failed sync can
+be retried independently and must not be reported as publication failure.
+
+Daily monitoring continues scanning the existing immutable reviewed pin until
+the synchronization PR merges; its security results are not suppressed. The
+maintenance planner and writer independently check newer authenticated successful
+publication evidence and suspend obsolete dependency proposals during that gap,
+including while consumer acceptance is unresolved. The retained scan/failure and
+`PUBLISHED_TARGET_SYNCHRONIZATION_PENDING` reason remain visible. Investigate or
+complete the sync PR; do not relax monitoring policy to conceal a failed sync.
+
+Activation and end-to-end metadata writes remain unobserved. CI uses synthetic
+fixtures and existing read-only publication records; no test release is created.
+Owners still review/merge maintenance and synchronization PRs, create the normal
+source tag, add its exact environment eligibility and approve protected image
+publication. Existing security policies, 24-hour/one-hour promotion limits,
+registry digests, deployment boundaries and deferred requirements are unchanged.
+SM-06 through SM-08 remain pending.
 
 ## GitHub Release metadata after successful publication
 
@@ -267,8 +331,8 @@ metadata changes require separate owner authorization.
 The v1.2.3 entry must retain its historical anonymous Engine pull as deferred,
 not passed; metadata synchronization must not manufacture a release to clear it.
 
-The maintained workflows publish container images and retained evidence; they
-do not create GitHub Release entries. For future releases, after successful
+Until the SM-05 writer is explicitly activated, use this manual fallback.
+After successful
 protected publication and anonymous consumer verification, an authorized maintainer creates the GitHub
 Release using the existing exact source tag. Verify its commit and public image
 digest, use reviewed version-specific notes, and mark the newest stable version
@@ -718,9 +782,8 @@ Only this job runs on that schedule. The existing Monday 07:23 UTC source builds
 PR/main validation and ordinary manual quality runs remain separate, with the
 monitoring job skipped. Its concurrency lane cannot cancel source validation.
 
-The reviewed target is `.github/published-image.json`: public v1.2.7, published
-source `736fa1190a8e2af6ba0f961d23308d95189164fd`, Linux/amd64 OCI index
-`sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
+The reviewed target is the complete immutable tuple in `.github/published-image.json`.
+The synchronization PR updates it only after authenticated publication and consumer acceptance.
 Platform-manifest and configuration pins come from the accepted release evidence.
 Future accepted releases require a reviewed target update; neither main's version
 nor a mutable registry tag automatically selects a new target.
