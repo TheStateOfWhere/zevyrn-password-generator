@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 import {approvedTrivy} from '../scripts/ci-security.mjs';
 import {repository,repositoryId} from '../scripts/release-integrity.mjs';
 import {metadataFiles} from '../scripts/sync-dependencies.mjs';
-import {authenticateMonitor,policyVersions,validateUpstream,resolveUpstream,maintenancePlan,candidateFiles,decodeState,writeProposal,branch,compare} from '../scripts/security-maintenance.mjs';
+import {authenticateMonitor,policyVersions,validateUpstream,resolveUpstream,maintenancePlan,candidateFiles,validatePlanFreshness,decodeState,writeProposal,branch,compare} from '../scripts/security-maintenance.mjs';
 const root=new URL('../',import.meta.url),read=p=>readFileSync(new URL(p,root),'utf8');
 const fullSource={skip:!existsSync(new URL('../.github/',import.meta.url))&&'Source-only workflow/metadata contracts'};
 const digest='sha256:'+'c'.repeat(64),source='a'.repeat(40),tree='b'.repeat(40),now=Date.UTC(2026,11,18,12);
@@ -102,6 +102,12 @@ test('fingerprint ignores run/clock churn but reconsiders changed upstream, advi
   const changed=upstream();changed.available.busybox='1.37.0-r37';assert.notEqual(planFor(f,current(),changed).fingerprint,p.fingerprint);
   f.record.scan.results[0].vulnerabilities[0].fixed='1.37.0-r37';assert.notEqual(planFor(f).fingerprint,p.fingerprint);
   assert.notEqual(maintenancePlan(f.record,current(),upstream(),'f'.repeat(64)).fingerprint,p.fingerprint);
+});
+test('writer rechecks original monitor age and database freshness after queueing',()=>{
+  const f=fixture(),packet={plan:planFor(f),context:{monitorStartedAt:f.record.context.startedAt,monitorCompletedAt:f.record.completedAt},scanner:f.record.scanner};
+  validatePlanFreshness(packet,now);assert.throws(()=>validatePlanFreshness(packet,now+86400001),/STALE_MAINTENANCE_PLAN/);
+  const expired=clone(packet);expired.scanner.VulnerabilityDB.NextUpdate=new Date(now-1).toISOString();assert.throws(()=>validatePlanFreshness(expired,now));
+  const future=clone(packet);future.context.monitorCompletedAt=new Date(now+1).toISOString();assert.throws(()=>validatePlanFreshness(future,now),/STALE_MAINTENANCE_PLAN/);
 });
 test('existing Dependabot runtime proposals block competing PRs; Node proposals remain independent',()=>{
   const held=planFor(fixture(),current(),upstream(),[{number:12,user:{login:'dependabot[bot]'},head:{ref:'dependabot/docker/nginx-1.31.0-alpine'}}]);

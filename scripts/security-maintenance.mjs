@@ -140,6 +140,11 @@ export function candidateFiles(plan,baseline){
   assert(Object.keys(changes).every(p=>!p.startsWith('.github/')),'WORKFLOW_WRITE_NOT_PERMITTED');
   assert(Object.keys(changes).length>1,'NO_OP_CANDIDATE');return changes;
 }
+export function validatePlanFreshness(packet,now=Date.now()){
+  const start=Date.parse(packet.context.monitorStartedAt),end=Date.parse(packet.context.monitorCompletedAt);
+  assert(Number.isFinite(start)&&Number.isFinite(end)&&start<=end&&end<=now&&now-start<=86400000,'STALE_MAINTENANCE_PLAN');
+  if(packet.plan.action==='candidate')releaseFreshness(packet.context.monitorStartedAt,packet.scanner,now);
+}
 export function decodeState(comments){
   const matches=comments.filter(c=>c.user?.login==='github-actions[bot]'&&c.body?.startsWith(statePrefix));assert(matches.length<=1,'AMBIGUOUS_MAINTENANCE_STATE');
   if(!matches.length)return null;const comment=matches[0],end=comment.body.indexOf(stateSuffix),state=JSON.parse(comment.body.slice(statePrefix.length,end));
@@ -187,13 +192,14 @@ async function prepare(output){
   let resolutionError=null;if(preliminary.reason==='UPSTREAM_RESOLUTION_REQUIRED')try{upstream=resolveUpstream(current);}catch(error){const code=error.message?.split('\n')[0];resolutionError=/^[A-Z_]+$/.test(code)?code:'UPSTREAM_TOOL_FAILURE';}
   const plan=maintenancePlan(record,current,upstream,sourceState,pulls,state);if(resolutionError){plan.reason='UPSTREAM_REVIEW_REQUIRED';plan.upstreamFailure=resolutionError;plan.fingerprint=hash({fingerprint:plan.fingerprint,resolutionError});}
   const changes=plan.action==='candidate'?candidateFiles(plan,baseline):{};
-  writeFileSync(output,JSON.stringify({plan,context:{...context,monitorRun:record.context.runId},sourceState,hashes:Object.fromEntries(Object.entries(changes).map(([p,text])=>[p,hash(text)]))},null,2)+'\n');
+  writeFileSync(output,JSON.stringify({plan,context:{...context,monitorRun:record.context.runId,monitorStartedAt:record.context.startedAt,monitorCompletedAt:record.completedAt},scanner:record.scanner,sourceState,hashes:Object.fromEntries(Object.entries(changes).map(([p,text])=>[p,hash(text)]))},null,2)+'\n');
 }
 async function publish(directory){
   assert(process.env.MAINTENANCE_WRITES_ENABLED==='true','LIVE_WRITES_DISABLED');
   const id=Number(process.env.PLAN_ARTIFACT_ID),digest=process.env.PLAN_ARTIFACT_DIGEST,artifact=api(`actions/artifacts/${id}`);assert(Number.isSafeInteger(id)&&id>0&&artifact.name===`maintenance-plan-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`&&artifact.workflow_run?.id===Number(process.env.GITHUB_RUN_ID)&&artifact.digest===digest&&!artifact.expired,'WRONG_PLAN_ARTIFACT');
   const bytes=download(id);assert(bytes.length<=1024*1024,'OVERSIZED_PLAN');await qualityZip(bytes,digest,directory,{files:['plan.json']});
   const packet=JSON.parse(readFileSync(join(directory,'plan.json'),'utf8'));if(packet.action==='ignore')return;
+  validatePlanFreshness(packet);
   assert(equal(currentMain(),{source:packet.context.source,tree:packet.context.tree})&&packet.sourceState===relevantSource(),'SOURCE_CHANGED');
   const baseline=files(),changes=packet.plan.action==='candidate'?candidateFiles(packet.plan,baseline):{};assert(equal(packet.hashes,Object.fromEntries(Object.entries(changes).map(([p,text])=>[p,hash(text)]))),'CANDIDATE_HASH_MISMATCH');
   const io={state:()=>decodeState(pages(`issues/${issue}/comments`)),pulls:()=>pages('pulls?state=open'),reserve:(id,body)=>api(id?`issues/comments/${id}`:`issues/${issue}/comments`,id?'PATCH':'POST',{body}).id,

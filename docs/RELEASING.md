@@ -48,7 +48,8 @@ maintenance candidates cannot edit `.github/` or require workflow-write tokens.
 The separate writer is **hard-disabled by a literal `false` job condition**.
 No dispatch input, artifact or repository variable enables it. After separately
 authorized activation it would reauthenticate its same-run plan and current main,
-recompute an allowlisted candidate/hash inventory, reserve the attempt in one bot
+recheck original monitor age and database freshness after queueing, recompute an
+allowlisted candidate/hash inventory, reserve the attempt in one bot
 comment on issue #37, and use standard GitHub Git/PR APIs. It never runs candidate
 code. One concurrency lane and branch `automation/runtime-security-maintenance`
 prevent competing writers. Updates are fast-forward only; human branch changes
