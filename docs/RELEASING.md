@@ -7,9 +7,9 @@ image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
 are unchanged by historical endpoint retirement. The event-only
 `.github/workflows/security-maintenance.yml` adds a read-only maintenance planner
-and a separate, currently disabled PR writer; it is not a release entry point.
+and a separate PR-only writer; it is not a release entry point.
 
-## Automated runtime maintenance proposals — inactive writer
+## Automated runtime maintenance proposals â€” inactive writer
 
 SM-03 reuses daily published-image monitoring and the SM-02 metadata utility.
 After a completed scheduled quality run, the follow-up checks that the run is
@@ -45,12 +45,11 @@ activation. Hosted checks read platform/floors directly from the reviewed SM-02
 record, preserving exact digests and Alpine version comparison. Generated
 maintenance candidates cannot edit `.github/` or require workflow-write tokens.
 
-The separate writer is **hard-disabled by a literal `false` job condition**.
-No dispatch input, artifact or repository variable enables it. After separately
-authorized activation it would reauthenticate its same-run plan and current main,
-recheck original monitor age and database freshness after queueing, recompute an
-allowlisted candidate/hash inventory, reserve the attempt in one bot
-comment on issue #37, and use standard GitHub Git/PR APIs. It never runs candidate
+The separate writer is eligible only after successful read-only planning for a
+scheduled main run from this repository. It reauthenticates its same-run plan and current main,
+rechecks original monitor age and database freshness after queueing, recomputes an
+allowlisted candidate/hash inventory, reserves the attempt in one bot
+comment on issue #37, and uses standard GitHub Git/PR APIs. It never runs candidate
 code. One concurrency lane and branch `automation/runtime-security-maintenance`
 prevent competing writers. Updates are fast-forward only; human branch changes
 stop automation. Identical findings/upstream/relevant-source fingerprints do not
@@ -59,17 +58,49 @@ reconsidered; polling for changed upstream availability continues. An owner can
 authorize a retry by removing the bot state comment after investigating failure.
 No suitable fix updates the same tracking comment, not one issue per occurrence.
 
-Activation is currently blocked: repository `can_approve_pull_request_reviews`
-is false. The owner must separately authorize the GitHub setting allowing Actions
-to create/approve PRs, or a separately approved narrowly scoped GitHub App.
-Neither has been changed/provisioned. The implementation requests only
-contents/actions/issues/PR access as appropriate; no packages write, admin,
-publication environment or new secrets. It never approves reviews or merges.
+The repository allows Actions to create PRs while its default workflow permissions
+remain read-only. Only this writer requests contents/issues/PR write; planning is
+read-only, and no maintenance job has packages write, admin permissions or a
+publication environment. GitHub's repository setting combines PR creation and
+approval capability; it is not a create-only permission. The reviewed workflows
+contain no PR-approval or merge operation, and regression tests prohibit those
+paths. No additional credentials, GitHub App or PAT are required or provisioned.
 With GITHUB_TOKEN, generated PR workflows enter GitHub's normal approval-required
 state: an owner must approve those workflows, then all existing required checks
-run. Fully unattended PR CI would need a separately approved GitHub App; no broad
-PAT or permission/protection override is proposed. See
+run. Use the generated PR banner **Approve workflows to run** only after checking
+its source and bounded maintenance diff. This approves CI execution, not a PR
+review, merge or release. No automatic approval or permission/protection override
+is performed. See
 [GitHub token event behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+To stop future maintenance writes, an owner can use Actions → Runtime security
+maintenance proposals → Disable workflow, then cancel any queued/running instance.
+Daily published-image monitoring remains in the separate quality workflow. Inspect
+issue #37 and any existing automation branch/PR: disabling does not undo completed
+writes. For a durable code stop, submit a normal PR restoring `false &&` at the
+start of `jobs.propose.if`; retain all other conditions and permissions. Re-enable
+only after owner review. Update the regression's `writerEnabled` expected state
+to false for that disable PR, preserving all negative-trigger, permission and
+no-approval/merge checks. These are operator instructions, not automatic actions.
+
+Controlled validation after the activation PR is approved and merged:
+
+1. Reuse this PR's synthetic/failure/race/no-op tests and hosted read-only OCI/APK
+   probe results. Verify automatic main CI and that push/PR-origin follow-ups skip
+   both maintenance jobs. Do not dispatch a separate qualification.
+2. Observe the next natural daily monitor and its authenticated follow-up. A
+   healthy scan must produce no branch, PR or issue-state write. Unsupported or
+   unavailable fixes and Dependabot overlap must report owner-review state only.
+3. Complete live PR creation can be accepted only when natural monitoring finds
+   a genuine actionable vulnerability with a supported available fix and no
+   conflicting proposal. Do not fabricate findings, alter published images or
+   create a release merely to exercise this path. Until then mark that path
+   unobserved, not passed or fully operational.
+4. For that real proposal, verify one branch/PR, the exact allowed diff and source,
+   preserved compiler/security controls, and normal required CI. Approve workflow
+   execution if GitHub requests it; inspect failures without an unchanged rerun.
+   A repeated unchanged tuple must not create another commit or PR. Owner review,
+   normal merge and protected publication remain separate decisions.
 
 Version assignment, normal protected merge, release qualification and owner
 publication approval remain separate. SM-03 never tags, publishes images, merges
@@ -224,7 +255,7 @@ The accepted v1.2.5 publication now establishes that path. Consumer acceptance
 still does not include startup/health or an implicit untagged pull. The original
 six-item deferred ledger is retained for separate independent disposition.
 
-## Milestone 2B engineering acceptance — complete
+## Milestone 2B engineering acceptance â€” complete
 
 Accepted main `52ed2054bfe0618ec7c76ba3e541638300feaceb` has tree
 `e25442675684647e251dc2a63fdf12c9bd945ef3`.
@@ -476,7 +507,7 @@ Historical freshness refresh `45939378824` belongs to source
 The standalone v1.2.3 anonymous Docker Engine pull check remains deferred, not
 passed and nonblocking; a later release's consumer check cannot clear it.
 
-### Historical v1.2.1 endpoint retirement — Phase 4A
+### Historical v1.2.1 endpoint retirement â€” Phase 4A
 
 This change removes only these two remaining historical workflow files:
 
@@ -522,7 +553,7 @@ Do not change current protected-environment rules or immutable releases merely
 to make a historical workflow runnable. Git history supplies the original bytes;
 no duplicate workflow, backup tag or archival YAML copy is needed.
 
-### Historical controller and preparer retirement — Phase 4C
+### Historical controller and preparer retirement â€” Phase 4C
 
 Current releases use only the maintained quality/security and combined-release
 workflows. Standard Docker/Compose distribution and the private/internal-network

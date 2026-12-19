@@ -143,10 +143,20 @@ test('state parsing trusts only one bot marker and rejects malformed state',()=>
   assert.throws(()=>decodeState([{id:1,user:{login:'github-actions[bot]'},body:'<!-- zevyrn-runtime-maintenance invalid -->'}]));
   assert.throws(()=>compare('1.2.3-r0; command','1.2.3-r0'));
 });
-test('workflow isolates planner from inactive writer and never checks out PR code or grants registry writes',fullSource,()=>{
+test('activated writer stays scheduled-main only with exact permissions and no approval or merge paths',fullSource,()=>{
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle'),w=yaml.parse(read('.github/workflows/security-maintenance.yml'));
   assert.deepEqual(w.on,{workflow_run:{workflows:['Quality and security'],types:['completed']}});assert.deepEqual(w.permissions,{});
-  assert.equal(w.concurrency['cancel-in-progress'],false);assert.equal(w.jobs.propose.needs,'plan');assert(w.jobs.propose.if.includes('false &&'));
+  const writerEnabled=true; // Change only this expected state when reviewing a deliberate disable PR.
+  assert.equal(w.concurrency['cancel-in-progress'],false);assert.equal(w.jobs.propose.needs,'plan');assert.equal(w.jobs.propose.if.includes('false &&'),!writerEnabled);
+  assert.deepEqual(w.jobs.plan.permissions,{contents:'read',actions:'read',issues:'read','pull-requests':'read'});
+  assert.deepEqual(w.jobs.propose.permissions,{contents:'write',actions:'read',issues:'write','pull-requests':'write'});
+  const github={repository,event:{repository:{id:repositoryId},workflow_run:{event:'schedule',head_branch:'main',head_repository:{id:repositoryId}}}},needs={plan:{result:'success'}};
+  const eligible=(job,g=github,n=needs)=>Function('github','needs','return ('+job.if.replace(/^\$\{\{|\}\}$/g,'')+')')(g,n);
+  for(const [name,job] of Object.entries(w.jobs)){
+    assert.equal(eligible(job),name==='plan'||writerEnabled);
+    for(const change of [g=>g.event.workflow_run.event='pull_request',g=>g.event.workflow_run.event='push',g=>g.event.workflow_run.event='workflow_dispatch',g=>g.event.workflow_run.head_branch='feature',g=>g.event.workflow_run.head_repository.id++,g=>g.repository='other/repository']){const bad=clone(github);change(bad);assert.equal(eligible(job,bad),false);}
+  }
+  for(const result of ['failure','cancelled','skipped'])assert.equal(eligible(w.jobs.propose,github,{plan:{result}}),false);
   assert(w.jobs.plan.if.includes("event == 'schedule'"));assert(w.jobs.plan.if.includes("head_branch == 'main'"));
   for(const [name,job] of Object.entries(w.jobs)){
     assert(!job.environment&&!job.secrets&&!job.permissions.packages);assert(!JSON.stringify(job).includes('pull_request_target'));
@@ -155,4 +165,6 @@ test('workflow isolates planner from inactive writer and never checks out PR cod
     if(name==='plan')assert(Object.values(job.permissions).every(v=>v==='read'));
   }
   const source=read('scripts/security-maintenance.mjs');assert(!source.includes('shell:true'));assert(source.includes('force:false'));assert(!source.includes('apiKey'));
+  assert(!/gh\s+pr\s+(?:review|merge)|enablePullRequestAutoMerge|\/reviews|\/merge[\x27\x22`/]/.test(source));
+  for(const file of ['.github/workflows/quality-security.yml','.github/workflows/release.yml','.github/workflows/security-maintenance.yml'])assert(!/gh\s+pr\s+(?:review|merge)|enablePullRequestAutoMerge|\/reviews|\/merge[\x27\x22`/]/.test(read(file)));
 });
