@@ -807,7 +807,13 @@ export async function authenticatePackets(root,selection){
   releaseFreshness(selection.startedAt,await readJSON(resolve(runtime,'scanner-version.json')),Date.now(),false,false);
   return identity;
 }
+export function requestedQualityRun(env){
+  const requested=env.QUALITY_RUN_ID?Number(env.QUALITY_RUN_ID):undefined;
+  if(env.GITHUB_EVENT_NAME==='workflow_dispatch')assert(Number.isSafeInteger(requested)&&requested>0,'EXACT_MAIN_QUALITY_RUN_REQUIRED');
+  if(requested!==undefined)positive(requested);return requested;
+}
 async function combinedResolve(output){
+  const requested=requestedQualityRun(process.env);
   const env=process.env,source=run('git',['rev-parse','HEAD']).toString().trim(),tree=run('git',['rev-parse','HEAD^{tree}']).toString().trim();
   const ancestor=spawnSync('git',['merge-base','--is-ancestor',source,'origin/main']).status===0;
   const entry=combinedEntry(env,source,tree,ancestor);
@@ -818,7 +824,6 @@ async function combinedResolve(output){
   const releaseRun=currentRun(entry.runId);assert(releaseRun.workflow_id===workflow.id&&releaseRun.head_sha===source&&releaseRun.run_attempt===entry.runAttempt&&releaseRun.repository?.id===repositoryId&&releaseRun.head_repository?.id===repositoryId&&releaseRun.path===releaseWorkflow);
   assert(releaseRun.event===entry.event&&releaseRun.head_branch===(entry.publish?`v${version}`:'main'));
   entry.startedAt=releaseRun.run_started_at;assert(Number.isFinite(Date.parse(entry.startedAt)));
-  const requested=env.QUALITY_RUN_ID?Number(env.QUALITY_RUN_ID):undefined;
   const selection=await resolveQualitySelection(entry,requested);
   if(entry.publish)validateSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${version}`,`refs/tags/v${version}^{}`]).toString(),source);
   await writeJSON(output,{entry,selection});
@@ -866,21 +871,14 @@ async function combinedRevalidate(root){
   validateReleaseReceipt(await readJSON(resolve(root,'release.json')),entry,selection,identity,files,await readJSON(resolve(root,'scanner-version.json')),Date.now(),true);
 }
 
-// Alias authorization is deliberately separate from new-version promotion.
-// Only this already-published, owner-approved identity may bootstrap latest.
-const bootstrapImage=Object.freeze({image:'ghcr.io/thestateofwhere/zevyrn',version:'1.2.4',sourceCommit:'7459eb85141be8f8ac7745fd180ec3a9b71e0e34',indexDigest:'sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76',platform:'linux/amd64',platformDigest:'sha256:ca7196169d63e56d0267d18376629c2a10a827d6270fbed6c1f1541cdb08845f',configDigest:'sha256:b5c3f42a0d219476e8882c623ea8ca6a9c4d1a041260d24148bdc9103c7f7736'});
-export function bootstrapTarget(){return bootstrapImage;}
-export function bootstrapEntry(env,source,tree,isMainAncestor){
-  assert(version==='1.2.4','Bootstrap is restricted to the reviewed 1.2.4 tooling version');
-  assert(env.RELEASE_OPERATION==='bootstrap-latest'&&env.GITHUB_EVENT_NAME==='workflow_dispatch'&&env.GITHUB_REF==='refs/heads/main');
-  assert(env.LIVE_PUBLICATION_ENABLED==='true','Alias publication disabled');
-  return {...combinedEntry({...env,RELEASE_OPERATION:'verify'},source,tree,isMainAncestor),operation:'bootstrap-latest'};
-}
+// Read-only provenance anchor for the closed v1.2.4 publication.
+// This authenticates historical latest; it cannot authorize new promotion.
+const historicalBootstrapImage=Object.freeze({image:'ghcr.io/thestateofwhere/zevyrn',version:'1.2.4',sourceCommit:'7459eb85141be8f8ac7745fd180ec3a9b71e0e34',indexDigest:'sha256:936ad9a0f9221475fb7864823ad349319a05b2f166024b5a36f7ec23f729ff76',platform:'linux/amd64',platformDigest:'sha256:ca7196169d63e56d0267d18376629c2a10a827d6270fbed6c1f1541cdb08845f',configDigest:'sha256:b5c3f42a0d219476e8882c623ea8ca6a9c4d1a041260d24148bdc9103c7f7736'});
 export function compareStable(a,b){
   const x=stableVersion(a).split('.').map(Number),y=stableVersion(b).split('.').map(Number);
   for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]<y[i]?-1:1;return 0;
 }
-export function latestDecision(state,target,bootstrap=false){
+export function latestDecision(state,target){
   stableVersion(target.version);sha(target.indexDigest);commit(target.sourceCommit);
   assert(state&&Array.isArray(state.tags)&&new Set(state.tags).size===state.tags.length&&state.tags.every(t=>typeof t==='string'&&/^[\w][\w.-]{0,127}$/.test(t)),'Invalid registry listing');
   const {latest}=state;assert(latest===null||latest&&typeof latest==='object','Missing latest observation');
@@ -892,33 +890,31 @@ export function latestDecision(state,target,bootstrap=false){
   }
   const stable=state.tags.filter(t=>/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(t));
   const highest=stable.reduce((a,b)=>compareStable(a,b)>0?a:b,target.version);
-  if(compareStable(highest,target.version)>0){assert(!bootstrap,'Bootstrap would select an older stable');assert(latest&&compareStable(latest.version,highest)>=0,'Newer stable publication has no matching latest');return 'skip-older';}
-  if(latest&&compareStable(latest.version,target.version)>0){assert(!bootstrap,'Bootstrap would downgrade latest');return 'skip-older';}
+  if(compareStable(highest,target.version)>0){assert(latest&&compareStable(latest.version,highest)>=0,'Newer stable publication has no matching latest');return 'skip-older';}
+  if(latest&&compareStable(latest.version,target.version)>0){return 'skip-older';}
   return latest?.indexDigest===target.indexDigest?'unchanged':'advance';
 }
 // This is the actual write coordinator, also exercised by controlled transports.
 // Revalidation is repeated after state reads and immediately before each write.
-export async function publishStable(target,bootstrap,io){
-  const outcome={version:target.version,indexDigest:target.indexDigest,versionPublication:bootstrap?'not-requested':'not-started',latestPublication:'not-started'};
+export async function publishStable(target,io){
+  const outcome={version:target.version,indexDigest:target.indexDigest,versionPublication:'not-started',latestPublication:'not-started'};
   try{
-    if(bootstrap)for(const key of ['version','sourceCommit','indexDigest'])same(target[key],bootstrapTarget()[key]);
-    await io.authorize();let state=await io.state();latestDecision(state,target,bootstrap);
-    if(!bootstrap){validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:state.tags},target.version);
-      await io.authorize();outcome.versionPublication='write-attempted';await io.copy(target.version);outcome.versionPublication='written-unverified';await io.verify(target.version);outcome.versionPublication='verified';
-    }else{assert(state.tags.includes(target.version),'Published bootstrap version missing');await io.verify(target.version);}
-    state=await io.state();const decision=latestDecision(state,target,bootstrap);outcome.priorLatest=state.latest;
+    await io.authorize();let state=await io.state();latestDecision(state,target);
+    validateVersionCollision({Repository:'ghcr.io/thestateofwhere/zevyrn',Tags:state.tags},target.version);
+    await io.authorize();outcome.versionPublication='write-attempted';await io.copy(target.version);outcome.versionPublication='written-unverified';await io.verify(target.version);outcome.versionPublication='verified';
+    state=await io.state();const decision=latestDecision(state,target);outcome.priorLatest=state.latest;
     if(decision==='advance'){
       await io.authorize();const immediate=await io.state();same(immediate,state);await io.authorize();
       outcome.latestPublication='write-attempted';await io.copy('latest');outcome.latestPublication='written-unverified';await io.verify('latest');outcome.latestPublication='verified';
     }else outcome.latestPublication=decision;
-    const final=await io.state();latestDecision(final,target,bootstrap);
+    const final=await io.state();latestDecision(final,target);
     if(decision!=='skip-older')assert(final.latest?.indexDigest===target.indexDigest&&final.latest?.sourceCommit===target.sourceCommit);
     else same(final.latest,state.latest);
     outcome.consumerLatest=final.latest;outcome.result='success';return outcome;
   }catch(error){outcome.result='failure';outcome.classification=outcome.versionPublication==='verified'?'ALIAS_OR_CONSUMER_PARTIAL_FAILURE':'PUBLICATION_OR_AUTHORIZATION_FAILURE';throw error;}
   finally{await io.record(outcome);}
 }
-async function registryReader(){
+export async function registryReader(){
   const prefix='https://ghcr.io/v2/thestateofwhere/zevyrn/';
   const credentials=await fetch('https://ghcr.io/token?service=ghcr.io&scope=repository:thestateofwhere/zevyrn:pull',{signal:AbortSignal.timeout(30000)});
   assert(credentials.ok,'Anonymous registry negotiation failed');const token=(await credentials.json()).token;assert(typeof token==='string'&&token.length>0);
@@ -930,7 +926,7 @@ async function registryReader(){
     assert(response.ok,'Registry metadata unavailable');return {bytes,body:json(bytes),link:response.headers.get('link')};
   };
 }
-async function registryIdentity(read,reference,imageContext='historical'){
+export async function registryIdentity(read,reference,imageContext='historical'){
   try{
   const index=await read('manifests/'+reference);if(!index)return null;
   const runtime=index.body.manifests?.filter(m=>m.platform?.os==='linux'&&m.platform?.architecture==='amd64');assert(runtime?.length===1);sha(runtime[0].digest);
@@ -943,7 +939,7 @@ async function registryIdentity(read,reference,imageContext='historical'){
 }
 async function publishedApproval(target){
   publishedSourceTag(run('git',['ls-remote','--exit-code','origin',`refs/tags/v${target.version}`,`refs/tags/v${target.version}^{}`]).toString(),target);
-  if(target.indexDigest===bootstrapImage.indexDigest){same(target,bootstrapImage);
+  if(target.indexDigest===historicalBootstrapImage.indexDigest){same(target,historicalBootstrapImage);
     const info=currentRun(45944211344),jobs=currentJobs(info);
     assert(info.repository?.id===repositoryId&&info.head_repository?.id===repositoryId&&info.head_sha===target.sourceCommit&&info.head_branch==='v1.2.4'&&info.run_attempt===1&&info.path===releaseWorkflow&&info.conclusion==='success');
     assert(jobs.total_count===4&&jobs.jobs.length===4&&['resolve','qualify','publish','consumer'].every(name=>jobs.jobs.some(j=>j.name===name&&j.run_id===45944211344&&j.run_attempt===1&&j.status==='completed'&&j.conclusion==='success')));
@@ -984,53 +980,18 @@ export async function stableRegistryState(read,current,approve=publishedApproval
   else assert(await read('manifests/latest',true)===null,'Latest appeared during enumeration');
   return {tags:tags.sort(),latest};
 }
-async function bootstrapResolve(output){
-  same(publishedImage(),bootstrapTarget());
-  const source=sourceGit('rev-parse','HEAD').toString().trim(),tree=sourceGit('rev-parse','HEAD^{tree}').toString().trim();
-  const entry=bootstrapEntry(process.env,source,tree,spawnSync('git',['merge-base','--is-ancestor',source,'origin/main']).status===0);reviewedVersion(source);
-  assert(apiJSON('branches/main').commit.sha===source,'Bootstrap tooling must be current main');
-  const workflow=apiJSON('actions/workflows/release.yml');assert(workflow.path===releaseWorkflow&&workflow.state==='active');entry.workflowId=workflow.id;
-  const info=currentRun(entry.runId);assert(info.workflow_id===workflow.id&&info.path===releaseWorkflow&&info.head_sha===source&&info.run_attempt===entry.runAttempt&&info.repository?.id===repositoryId&&info.head_repository?.id===repositoryId&&info.event==='workflow_dispatch'&&info.head_branch==='main');entry.startedAt=info.run_started_at;
-  const requested=Number(process.env.QUALITY_RUN_ID);positive(requested);
-  const selection=await resolveQualitySelection(entry,requested);const target=bootstrapTarget();await publishedApproval(target);
-  const record={entry,selection,target,historicalPromotionRenewed:false};await writeJSON(output,record);
-  if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`publish=false\nbootstrap=true\nversion=${target.version}\n`,{flag:'a'});
-}
-export function validateBootstrapReceipt(receipt,context,identity,files,runtime,scan,scanner,now=Date.now(),promotion=false){
-  same(receipt.context,context);same(context.target,bootstrapTarget());assert(context.entry.operation==='bootstrap-latest'&&context.entry.publish===false&&context.historicalPromotionRenewed===false);
-  assert(receipt.purpose==='published-alias'&&receipt.promotionEligible===false&&receipt.aliasEligible===true&&receipt.historicalPromotionRenewed===false);
-  same(receipt.files,files);assert(receipt.indexDigest===context.target.indexDigest&&receipt.archiveSHA256===identity.archiveSHA256);
-  for(const name of ['selection.json','runtime/archive.oci.tar','runtime/identity.json','runtime-scan.json','release-scan-identity.json','scanner-version.json'])assert(hex.test(files[name]),'Missing alias evidence');
-  for(const key of ['indexDigest','platformDigest','configDigest'])assert(identity[key]===context.target[key]);assert(identity.sourceCommit===context.target.sourceCommit);
-  assert(identity.sourceTree==='27d9df1e244f5f25ac37ea25d0602af97f65c4c3');
-  evidenceAge(context.selection.createdAt,now);releaseFreshness(context.selection.startedAt,scanner,now,promotion);
-  assert(Date.parse(scanner.VulnerabilityDB.DownloadedAt)>=Date.parse(context.entry.startedAt),'Alias database predates this attempt');
-  assert(runtime.imageID===identity.configDigest&&runtime.blocked===false&&runtime.blockingVulnerabilities===0&&runtime.secrets===0&&runtime.results?.length>0);
-  for(const result of runtime.results)assert(result.secrets?.length===0&&result.vulnerabilities?.every(v=>['UNKNOWN','LOW','MEDIUM'].includes(v.severity)&&!v.exception));
-  validateScanIdentity(identity,scan);assert(scan.runtimeImageID===identity.configDigest);same(scan.scanners,['vuln','secret']);same(scan.imageConfigScanners,['secret']);
-}
-async function bootstrapSeal(root,revalidate=false){
-  const context=await readJSON(resolve(root,'selection.json')),identity=await readJSON(resolve(root,'runtime/identity.json'));
-  const current=resolve(root,'..',`bootstrap-current-${process.env.GITHUB_RUN_ATTEMPT}.json`);await bootstrapResolve(current);same(await readJSON(current),context);
-  if(revalidate)validateCombinedPhase(currentRun(context.entry.runId),currentJobs(currentRun(context.entry.runId)),context.entry);
-  const inspected=await inspectArchive(resolve(root,'runtime/archive.oci.tar'),context.target.sourceCommit,context.target.version);
-  same(inspected,Object.fromEntries(Object.entries(identity).filter(([k])=>k!=='sourceTree')));
-  const files=await snapshot(root);delete files['release.json'];delete files['transport.json'];
-  const receipt=revalidate?await readJSON(resolve(root,'release.json')):{purpose:'published-alias',promotionEligible:false,aliasEligible:true,historicalPromotionRenewed:false,context,files,indexDigest:identity.indexDigest,archiveSHA256:identity.archiveSHA256};
-  validateBootstrapReceipt(receipt,context,identity,files,await readJSON(resolve(root,'runtime-scan.json')),await readJSON(resolve(root,'release-scan-identity.json')),await readJSON(resolve(root,'scanner-version.json')),Date.now(),revalidate);
-  if(!revalidate){await writeJSON(resolve(root,'release.json'),receipt);await writeJSON(resolve(root,'transport.json'),{schemaVersion:1,purpose:'quality',promotionEligible:false,files:await snapshot(root)});}
-}
 async function publishCommand(root,auth){
-  const receipt=await readJSON(resolve(root,'release.json')),bootstrap=receipt.purpose==='published-alias';
+  const receipt=await readJSON(resolve(root,'release.json'));
+  assert(receipt.purpose==='release'&&receipt.promotionEligible===true,'Only release-purpose evidence may publish');
   const identity=await readJSON(resolve(root,'runtime/identity.json')),target={version:identity.version,sourceCommit:identity.sourceCommit,indexDigest:identity.indexDigest};
   assert(process.env.EXPECTED_INDEX===identity.indexDigest,'Qualification output mismatch');
   const read=await registryReader();let verifiedVersion=false;
-  const io={authorize:()=>bootstrap?bootstrapSeal(root,true):combinedRevalidate(root),state:()=>stableRegistryState(read,verifiedVersion?target:undefined),
-    copy:tag=>{assert(tag===target.version&&!bootstrap||tag==='latest');run('skopeo',['copy','--all','--preserve-digests','--authfile',auth,`oci-archive:${resolve(root,'runtime/archive.oci.tar')}`,`docker://ghcr.io/thestateofwhere/zevyrn:${tag}`]);},
+  const io={authorize:()=>combinedRevalidate(root),state:()=>stableRegistryState(read,verifiedVersion?target:undefined),
+    copy:tag=>{assert(tag===target.version||tag==='latest');run('skopeo',['copy','--all','--preserve-digests','--authfile',auth,`oci-archive:${resolve(root,'runtime/archive.oci.tar')}`,`docker://ghcr.io/thestateofwhere/zevyrn:${tag}`]);},
     verify:async tag=>{const observed=await registryIdentity(read,tag,'candidate');assert(observed);for(const key of ['version','sourceCommit','indexDigest'])same(observed[key],target[key]);
       if(tag===target.version){verifiedVersion=true;await writeFile(resolve(root,'..','published-digest.txt'),target.indexDigest+'\n');}},
     record:outcome=>writeJSON(resolve(root,'..','publication.json'),outcome)};
-  const result=await publishStable(target,bootstrap,io);
+  const result=await publishStable(target,io);
   if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`source=${identity.sourceCommit}\nlatest_index=${result.consumerLatest.indexDigest}\nlatest_config=${result.consumerLatest.configDigest}\nlatest_source=${result.consumerLatest.sourceCommit}\nlatest_version=${result.consumerLatest.version}\n`,{flag:'a'});
 }
 export async function stagePublicationEvidence(root,destination){
@@ -1192,32 +1153,6 @@ async function main() {
   const [mode,...args]=process.argv.slice(2);
   if(mode.startsWith('monitor-')){await monitorCommand(mode,args);return;}
   if(mode==='stage-publication'){assert(args.length===2);await stagePublicationEvidence(args[0],args[1]);return;}
-  if(mode==='bootstrap-resolve'){await bootstrapResolve(args[0]);return;}
-  if(mode==='bootstrap-revalidate'){await bootstrapSeal(args[0],true);return;}
-  if(mode==='bootstrap-summary'){
-    let runtime,scanner;try{runtime=await readJSON(resolve(args[0],'runtime-scan.json'));}catch{}try{scanner=await readJSON(resolve(args[0],'scanner-version.json'));}catch{}
-    const summary=securitySummary({runtime},scanner,JSON.parse(args[1]),['runtime'],{runtime:bootstrapTarget().configDigest});
-    await mkdir(args[0],{recursive:true});await writeFile(resolve(args[0],'summary.md'),summary+'\nBuilder disposition: historical protected v1.2.4 publication; no new builder qualification or renewal.\n');
-    if(process.env.GITHUB_STEP_SUMMARY)await writeFile(process.env.GITHUB_STEP_SUMMARY,summary,{flag:'a'});return;
-  }
-  if(mode==='bootstrap-reference'){console.log(bootstrapTarget().image+'@'+bootstrapTarget().indexDigest);return;}
-  if(mode==='bootstrap-prepare'){
-    const root=args[0],ctx=await readJSON(resolve(root,'selection.json')),target=bootstrapTarget();same(ctx.target,target);
-    const identity=await inspectArchive(resolve(root,'runtime/archive.oci.tar'),target.sourceCommit,target.version);
-    for(const key of ['indexDigest','platformDigest','configDigest'])assert(identity[key]===target[key]);
-    const source=apiJSON(`git/commits/${target.sourceCommit}`);assert(source.sha===target.sourceCommit&&source.tree?.sha==='27d9df1e244f5f25ac37ea25d0602af97f65c4c3');
-    await writeJSON(resolve(root,'runtime/identity.json'),{...identity,sourceCommit:target.sourceCommit,sourceTree:source.tree.sha});return;
-  }
-  if(mode==='bootstrap-seal'){await bootstrapSeal(args[0]);const t=bootstrapTarget();if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`version=${t.version}\nindex_digest=${t.indexDigest}\nconfig_digest=${t.configDigest}\n`,{flag:'a'});return;}
-  if(mode==='bootstrap-download'){
-    const [root,idText,expectedDigest]=args,id=Number(idText);positive(id);sha(expectedDigest);
-    const ctx=bootstrapEntry(process.env,sourceGit('rev-parse','HEAD').toString().trim(),sourceGit('rev-parse','HEAD^{tree}').toString().trim(),spawnSync('git',['merge-base','--is-ancestor','HEAD','origin/main']).status===0);
-    const a=apiJSON(`actions/artifacts/${id}`),info=currentRun(ctx.runId);ctx.workflowId=info.workflow_id;
-    assert(a.id===id&&a.digest===expectedDigest&&!a.expired&&a.name===`release-qualified-${ctx.runId}-${ctx.runAttempt}`);
-    assert(a.workflow_run?.id===ctx.runId&&a.workflow_run.head_sha===ctx.sourceCommit&&a.workflow_run.head_branch==='main'&&a.workflow_run.repository_id===repositoryId&&a.workflow_run.head_repository_id===repositoryId);
-    validateCombinedPhase(info,currentJobs(info),ctx);assert(Date.parse(a.created_at)>=Date.parse(info.run_started_at));
-    await downloadZip({id,digest:expectedDigest},root,{manifest:'transport.json'});await bootstrapSeal(root,true);return;
-  }
   if(mode==='publish-stable'){assert(args.length===2);await publishCommand(args[0],args[1]);return;}
   const builderContext=()=>{const ctx=context();assert(ctx.purpose==='quality'&&process.env.GITHUB_REF==='refs/heads/main'&&['push','workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME));return ctx;};
   if(mode==='inspect-builder')await builderCheck('oci-export',args[2],async()=>{
@@ -1373,7 +1308,8 @@ async function main() {
   else throw Error('Unknown release-integrity operation');
 }
 const combinedFailureHints={
-  'combined-resolve':'SOURCE_OR_UPSTREAM_SELECTION: require reviewed main source, exact successful main push CI, and unexpired runtime/builder/browser artifacts. Tag publication is locked during migration.',
+  'combined-resolve':'SOURCE_OR_UPSTREAM_SELECTION: require reviewed main source, exact successful main push CI, and unexpired runtime/builder/browser artifacts.',
+  'publish-stable':'PUBLICATION_REJECTED: inspect sanitized identity diagnostics and publication.json when present. A version may already be published; authenticate registry state before owner-reviewed recovery. Never overwrite or automatically retry.',
   'combined-fetch':'UPSTREAM_ARTIFACT_AUTHENTICATION: verify selected run/attempt, artifact IDs/checksums, strict ZIP entries, OCI graphs, SBOM, hardening and all eight browser results. Never substitute another source or artifact.',
   'combined-seal':'QUALIFICATION_REJECTED: review sanitized runtime/builder security reports and required upstream evidence; explicitly refresh main quality if missing or expired.',
   'combined-download':'APPROVAL_REVALIDATION_REJECTED: current-attempt qualification jobs, exact tag, artifact checksums and freshness must still pass. New qualification and owner approval are required after expiration.',

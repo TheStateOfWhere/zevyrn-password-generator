@@ -1,30 +1,207 @@
 # Validation and release process
 
-The two maintained workflow files are `.github/workflows/quality-security.yml`
+The primary validation/release workflows are `.github/workflows/quality-security.yml`
 and `.github/workflows/release.yml`. Quality covers PR/main validation, weekly
 source validation and daily monitoring of the independently pinned published
 image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
-are unchanged by historical endpoint retirement.
+are unchanged by historical endpoint retirement. The event-only
+`.github/workflows/security-maintenance.yml` adds a read-only maintenance planner
+and a separate PR-only writer; it is not a release entry point.
 
-## Pending v1.2.7 publication recovery candidate
+## Automated runtime maintenance proposals - activated writer
 
-This source prepares v1.2.7, retaining the v1.2.6 Nginx/BusyBox security fixes and
-correcting historical-image validation during publication. v1.2.6 was qualified
-but not published; preserve its source tag and failed run. Neither candidate is
-currently published. Keep monitoring and stable installation references on v1.2.5
-until successful protected publication establishes new immutable image identities.
-Use the existing PR/main quality checks and tag-driven owner-approved release
-process. No release subsystem, freshness exception or protection change is added.
+SM-03 reuses daily published-image monitoring and the SM-02 metadata utility.
+After a completed scheduled quality run, the follow-up checks that the run is
+from this repository's main branch and approved quality workflow. It authenticates
+the exact retained monitoring artifact ID/digest and native ZIP layout; validates
+source/tree/run/attempt, published image identity, fresh scanner/database evidence
+and actual job/step outcomes; and processes only structured runtime findings.
+Weekly runs without a monitoring artifact are ignored. PR/fork runs cannot enter.
+Descriptions, advisory prose and artifact contents are never executed.
 
-## Current published security maintenance release
+The planner checks out current main, requires successful main source CI and
+rejects a main revision change. The monitor source must be its ancestor, and its
+published target must still match the reviewed monitoring pin. Only a fresh
+VULNERABILITY_POLICY outcome can propose dependency changes; scanner, secret,
+infrastructure or malformed evidence does not become a dependency PR.
+
+Standard Skopeo/Docker inspection resolves only official Nginx on the reviewed
+minor track. It verifies the immutable index/amd64 manifest/config through raw
+digest checks and Docker pulls. Restricted, read-only containers query the stock
+Alpine release/repositories, installed packages and `apk policy`; APK's existing
+keys authenticate repository indexes. Only the same Alpine branch, existing
+package set and existing official main/community repositories are eligible.
+Available compatible fixes raise necessary floors and use SM-02 for exact
+candidate metadata/tests. All blocking findings must have suitable fixes.
+Unsupported versions, track/distribution changes, unavailable fixes and an open
+Dependabot Nginx proposal require owner review in issue #37.
+
+The existing quality job runs a **read-only upstream probe** of the reviewed
+pinned base and signed package availability in ordinary CI. It does not require
+an unrelated future upstream track/distribution change to be accepted.
+It neither edits dependencies nor opens a PR, and is distinct from live writer
+activation. Hosted checks read platform/floors directly from the reviewed SM-02
+record, preserving exact digests and Alpine version comparison. Generated
+maintenance candidates cannot edit `.github/` or require workflow-write tokens.
+
+The separate writer is eligible only after successful read-only planning for a
+scheduled main run from this repository. It reauthenticates its same-run plan and current main,
+rechecks original monitor age and database freshness after queueing, recomputes an
+allowlisted candidate/hash inventory, reserves the attempt in one bot
+comment on issue #37, and uses standard GitHub Git/PR APIs. It never runs candidate
+code. One concurrency lane and branch `automation/runtime-security-maintenance`
+prevent competing writers. Updates are fast-forward only; human branch changes
+stop automation. Identical findings/upstream/relevant-source fingerprints do not
+create repeat PRs or retry failed attempts. New fix/advisory/source inputs are
+reconsidered; polling for changed upstream availability continues. An owner can
+authorize a retry by removing the bot state comment after investigating failure.
+No suitable fix updates the same tracking comment, not one issue per occurrence.
+
+The repository allows Actions to create PRs while its default workflow permissions
+remain read-only. Only this writer requests contents/issues/PR write; planning is
+read-only, and no maintenance job has packages write, admin permissions or a
+publication environment. GitHub's repository setting combines PR creation and
+approval capability; it is not a create-only permission. The reviewed workflows
+contain no PR-approval or merge operation, and regression tests prohibit those
+paths. No additional credentials, GitHub App or PAT are required or provisioned.
+With GITHUB_TOKEN, generated PR workflows enter GitHub's normal approval-required
+state: an owner must approve those workflows, then all existing required checks
+run. Use the generated PR banner **Approve workflows to run** only after checking
+its source and bounded maintenance diff. This approves CI execution, not a PR
+review, merge or release. No automatic approval or permission/protection override
+is performed. See
+[GitHub token event behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+To stop future maintenance writes, an owner can use Actions → Runtime security
+maintenance proposals → Disable workflow, then cancel any queued/running instance.
+Daily published-image monitoring remains in the separate quality workflow. Inspect
+issue #37 and any existing automation branch/PR: disabling does not undo completed
+writes. For a durable code stop, submit a normal PR restoring `false &&` at the
+start of `jobs.propose.if`; retain all other conditions and permissions. Re-enable
+only after owner review. Update the regression's `writerEnabled` expected state
+to false for that disable PR, preserving all negative-trigger, permission and
+no-approval/merge checks. These are operator instructions, not automatic actions.
+
+Controlled validation after the activation PR is approved and merged:
+
+1. Reuse this PR's synthetic/failure/race/no-op tests and hosted read-only OCI/APK
+   probe results. Verify automatic main CI and that push/PR-origin follow-ups skip
+   both maintenance jobs. Do not dispatch a separate qualification.
+2. Observe the next natural daily monitor and its authenticated follow-up. A
+   healthy scan must produce no branch, PR or issue-state write. Unsupported or
+   unavailable fixes and Dependabot overlap must report owner-review state only.
+3. Complete live PR creation can be accepted only when natural monitoring finds
+   a genuine actionable vulnerability with a supported available fix and no
+   conflicting proposal. Do not fabricate findings, alter published images or
+   create a release merely to exercise this path. Until then mark that path
+   unobserved, not passed or fully operational.
+4. For that real proposal, verify one branch/PR, the exact allowed diff and source,
+   preserved compiler/security controls, and normal required CI. Approve workflow
+   execution if GitHub requests it; inspect failures without an unchanged rerun.
+   A repeated unchanged tuple must not create another commit or PR. Owner review,
+   normal merge and protected publication remain separate decisions.
+
+Version assignment, normal protected merge, release qualification and owner
+publication approval remain separate. SM-03 never tags, publishes images, merges
+PRs, changes policy/protections or performs a deployment. SM-04 onward is not
+implemented by this change.
+
+## Deterministic dependency metadata updates
+
+Use the reviewed Node/npm toolchain and a full Git source checkout. Run the
+offline utility **before committing** dependency changes, with the reviewed
+starting commit at HEAD. It reads one fixed HEAD revision, never a supplied
+artifact, arbitrary revision, network service or registry credential.
+
+```sh
+node scripts/sync-dependencies.mjs check
+node scripts/sync-dependencies.mjs write
+node scripts/sync-dependencies.mjs check
+git diff --check
+git diff
+```
+
+`check` exits 1 for inconsistent derived metadata. `write` plans and validates
+all managed inputs before writing; repeat execution is a no-op. JSON diagnostics
+contain fixed classifications and allowlisted paths, not input snippets. A no-op
+means no managed metadata needs writing, not that the entire checkout is clean.
+Inspect the diff after any I/O failure before retrying.
+
+Authoritative inputs are:
+
+- `package.json` for the application version and direct npm dependencies, and
+  the standard npm-generated `package-lock.json` for resolved dependency identity.
+- `scripts/dependency-metadata.json` for the reviewed stable Nginx image/index,
+  Linux/amd64 platform digest, exact base environment and existing package floors.
+- The reviewed HEAD compiler catalog/verifier and compiler lock entries for
+  already approved compiler artifacts. These are trust inputs, not generated
+  dependency approval.
+
+For a reviewed noncompiler npm update, use the standard package manager first
+(for example `npm install --save-dev --save-exact playwright@<reviewed-version>
+--ignore-scripts` as one command), then run the utility before committing. It
+rejects uncoordinated locks and rebinds only the project/lock hashes and catalog
+pin when the complete approved compiler records and lock entries are unchanged.
+The redundant Playwright version literal is no longer a second compiler policy;
+its exact project/lock bytes remain authenticated. Actual compiler bytes must
+still pass `verify-compiler.mjs`. A compiler dependency/artifact, verifier logic,
+dependency-set or unrelated project-policy change requires separate review;
+this utility does not qualify it. Existing bot commits with stale catalog
+bindings must first be reviewed against a valid starting source, not used as
+their own trusted baseline.
+
+For a future reviewed runtime patch, edit the runtime metadata record with
+independently verified official image/platform identities and required floors,
+then synchronize. The current stable Nginx minor track, package set, PATH and
+environment keys are preserved; downgrade or unsupported-format inputs fail
+closed. The utility coordinates Dockerfile pins/floors/environment, exact
+candidate validation, named current-candidate test snapshots and hosted package
+checks. Historical image fixtures are outside those derived sections. Base
+availability, actual installed packages, signatures, vulnerability results and
+compatibility still require normal CI; metadata is not image qualification.
+
+Application version synchronization updates the lock roots, OCI label, displayed
+version, standalone local build label and source-only rename guidance. Published
+README/installation pins, release notes and monitoring identity are intentionally
+unchanged until successful publication synchronization. Builder-image and hosted
+Node/tool pins retain their distinct roles; upgrades are not silently coupled.
+No version, dependency, scanner or security threshold changes are made merely by
+adding this utility. No automatic maintenance PR, merge or publication is added.
+
+## Historical v1.2.7 publication record
+
+Published v1.2.7 source tag resolves to `736fa1190a8e2af6ba0f961d23308d95189164fd`
+(tree `5416223e9b802250e5a4a3ec1e763152744a3d0f`).
+[Release run 50351850112, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/50351850112)
+passed qualification, owner-approved protected authentication/revalidation,
+immutable publication, latest advancement and separate anonymous Docker Engine
+version/digest/latest pulls. Both `:1.2.7` and `:latest` select
+`sha256:242163c857334de347629dd660c4d20d0776e4d9b19db274a8407e6ad7a91b6f`.
+Qualified artifact 17251551385 was promoted without rebuilding. Publication and
+consumer artifacts are 17252235642 and 17250414434. Later documentation/monitoring
+main commits do not change this image's source commit.
+
+The runtime contains nginx 1.30.9-r1, busybox/busybox-binsh/ssl_client 1.37.0-r35
+and libcrypto3/libssl3/openssl 3.5.10-r0. Qualification reported zero runtime
+vulnerabilities and zero secrets; the builder passed the unchanged advisory
+policy. These are dated results, not a permanent vulnerability-free guarantee.
+The cross-version publication validator correction is verified: authenticated
+historical images retain identity/common hardening checks without inheriting the
+candidate's exact dependency environment. Strict candidate checks remain enforced.
+v1.2.6 was qualified but not published; preserve its source tag and failed run
+50344445806, with no retroactive image publication. Consumer verification does not
+establish application startup, deployment acceptance or deferred-ledger disposition.
+
+## Historical v1.2.5 security maintenance release
 
 Published v1.2.5 source tag resolves to `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`
 (tree `58ea8767b7508bd8d5594529df918bc8d1d7bd1f`).
 [Release run 46999352146, attempt 1](https://github.com/TheStateOfWhere/zevyrn-password-generator/actions/runs/46999352146)
 passed genuine qualification, owner-approved protected revalidation, immutable
 publication, guarded latest advancement and separate anonymous Engine pulls.
-Both `:1.2.5` and `:latest` select `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+At that publication, both `:1.2.5` and `:latest` selected `sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+The immutable `:1.2.5` digest remains unchanged; `:latest` now follows v1.2.7.
 Qualified artifact 15668753693 was promoted without rebuilding. Publication and
 consumer artifacts are 15670291152 and 15671055527. Later metadata/documentation
 main commits do not change this image's source commit.
@@ -37,6 +214,123 @@ mandatory protected checks passed without bypass. Exact approval-click time is
 unavailable. Qualification and consumer pulls do not establish deployment or
 startup acceptance, or formally dispose deferred requirements.
 
+## SM-04 ordinary publication path
+
+The closed v1.2.4 bootstrap is no longer an executable operation. Manual release
+inputs are only `verify` (read-only main) and `release` (exact version-tag
+recovery after separate authorization). Tag pushes retain the same release path.
+There is no supported main-branch alias-only publisher. Historical bootstrap
+source and tests remain in Git history; external incident and acceptance records
+are preserved. The fixed v1.2.4 provenance anchor remains read-only, so authenticating
+an older legitimate latest image does not confer renewed promotion eligibility.
+
+| Retired responsibility | Maintained mechanism and guarantee | Regression coverage |
+| --- | --- | --- |
+| Separate bootstrap resolver, downloader and sealing commands | Existing combined resolver, authenticated runtime/builder/browser archives and release receipt | Source/run/attempt/artifact/checksum/ZIP, substituted archive, expired evidence and non-promotable receipt tests |
+| Alternate runtime-only bootstrap security path | Both ordinary runtime and builder reports remain mandatory; policies unchanged | Release shell ordering, security binding and scanner failure tests |
+| Alias-only coordinator branch | Immutable version collision check, version-first publication, then ordered latest advancement | Owner/freshness rejection, digest preservation, concurrency, partial failure and historical latest tests |
+
+Skopeo remains the standard `copy --all --preserve-digests` promotion tool. The
+small registry metadata reader remains because it authenticates raw index,
+manifest and config bytes without downloading or transforming the image graph.
+GitHub artifact retrieval still checks the API artifact ID/digest and validates
+ZIP semantics before extraction. Replacing those checks with a warning-only
+checksum or extraction-first download would weaken the current boundary.
+Retained OCI-to-Docker scan conversions remain necessary for the existing
+configuration-secret scanner; no transformation or image rebuild was added.
+
+Post-approval revalidation remains immediately before registry access and again
+before each write. The 24-hour qualification and one-hour database limits,
+protected owner approval, strict candidate versus historical-image validation,
+consumer pulls and partial-publication diagnostics remain mandatory. A partial
+publication is not permission to rerun or overwrite a version; review registry
+state and the recorded outcome before separately authorizing recovery.
+
+Publication environment eligibility remains exact-version-tag only. A future
+`v*` environment tag pattern could remove per-version administration, but it is
+not a stable-SemVer validator or a tag-creation restriction. Any such change
+requires separate review of protected tag creation and the source/tag validators,
+while retaining the required owner reviewer. SM-04 changes no environment rule.
+
+SM-05 implements the post-consumer synchronization path below. Its reviewed
+writer activation becomes effective only after protected main integration; CI
+does not establish live synchronization acceptance.
+
+## SM-05 automated post-publication synchronization
+
+The existing release workflow adds `synchronization-plan` after successful
+anonymous consumers. It checks out reviewed current main, requires its successful
+source CI and authenticates the exact original release run/attempt, successful
+resolve/qualification/protected publication/consumer jobs, source tag and tree,
+publication and consumer artifact IDs/digests, native ZIP entries and checksums.
+It binds the sealed OCI index to anonymous consumer configuration identity and
+registry index/platform/config bytes. PR and verification artifacts never qualify.
+Historical v1.2.6's failed publication cannot authorize synchronization.
+
+The separate `synchronization-write` job is eligible only after a successful
+authenticated synchronization plan. Activation requires no settings or new
+credentials. It uses only
+contents/write, pull-requests/write and actions/read, with no packages authority,
+publication environment, approval or merge operation. Both jobs execute main code,
+not code from the release candidate or generated branch. The writer authenticates
+its same-run plan artifact and independently recomputes it before writes.
+
+After activation, standard `gh release create --verify-tag` uses the existing tag,
+deterministic factual notes and a link to that exact tag's version-specific notes.
+It never uploads new release assets. Matching existing published releases are
+preserved; mismatched source/digest/title/tag, drafts and prereleases stop for
+review. Latest designation follows authenticated successful publication order,
+never mutable Docker latest alone. Older retries cannot downgrade newer metadata.
+
+One normal per-version `automation/release-synchronization-vX.Y.Z` PR updates only
+README.md, INSTALLATION.md, RELEASE-NOTES.md, docs/RELEASING.md and the full reviewed
+.github/published-image.json tuple. Historical notes are retained beneath an
+explicit current-publication summary. No dependency or application version is
+changed by synchronization; SM-02 remains the dependency/source-version updater.
+Existing matching PRs/branches are reused; unexpected files, human changes or
+conflicting state stop safely. Git API commits use fast-forward updates only.
+Owner workflow-execution approval may be required for GITHUB_TOKEN-created PRs;
+use GitHub's Approve workflows to run action, then require both normal checks and
+normal protected merge. No auto-approval or auto-merge is included.
+
+The workflow's existing publication concurrency lane serializes synchronization
+and recovery too. After a partial Release/PR failure, dispatch the same release
+workflow **on main**, operation `synchronize`, `synchronization_run_id` set to the
+original publication run. `quality_run_id` is unnecessary for synchronization;
+it remains mandatory in code for manual verify/release operations. This route
+skips qualification, protected publication and consumers, using retained successful
+original evidence without renewing promotion freshness or owner approval. It
+cannot rebuild, republish, move a tag or substitute artifacts. Missing/expired
+artifacts stop recovery; preserve the image and use owner-reviewed metadata
+reconciliation rather than rerunning publication. Existing matching Release and
+already-synchronized documents are no-ops. Main movement requires a fresh sync
+plan; conflicting/human-edited branches require owner review. A failed sync can
+be retried independently and must not be reported as publication failure.
+
+Daily monitoring continues scanning the existing immutable reviewed pin until
+the synchronization PR merges; its security results are not suppressed. The
+maintenance planner and writer independently check newer authenticated successful
+publication evidence and suspend obsolete dependency proposals during that gap,
+including while consumer acceptance is unresolved. The retained scan/failure and
+`PUBLISHED_TARGET_SYNCHRONIZATION_PENDING` reason remain visible. Investigate or
+complete the sync PR; do not relax monitoring policy to conceal a failed sync.
+
+End-to-end metadata writes remain unobserved until the next legitimate release.
+To disable synchronization, cancel queued/running synchronization jobs and restore
+a literal `false &&` gate on `synchronization-write` through a normal protected PR.
+For an immediate stop before that PR merges, an owner can temporarily disable the
+Release qualification and publication workflow in Actions; this also pauses new
+release operations. Re-enable it only after the disabling change is reviewed and
+merged. These are operator instructions, not automatic settings changes.
+
+CI uses synthetic
+fixtures and existing read-only publication records; no test release is created.
+Owners still review/merge maintenance and synchronization PRs, create the normal
+source tag, add its exact environment eligibility and approve protected image
+publication. Existing security policies, 24-hour/one-hour promotion limits,
+registry digests, deployment boundaries and deferred requirements are unchanged.
+SM-06 through SM-08 remain pending.
+
 ## GitHub Release metadata after successful publication
 
 The v1.2.3/v1.2.4 GitHub Release metadata backfill completed on November 30, 2026;
@@ -46,8 +340,8 @@ metadata changes require separate owner authorization.
 The v1.2.3 entry must retain its historical anonymous Engine pull as deferred,
 not passed; metadata synchronization must not manufacture a release to clear it.
 
-The maintained workflows publish container images and retained evidence; they
-do not create GitHub Release entries. For future releases, after successful
+Until the SM-05 writer is explicitly activated, use this manual fallback.
+After successful
 protected publication and anonymous consumer verification, an authorized maintainer creates the GitHub
 Release using the existing exact source tag. Verify its commit and public image
 digest, use reviewed version-specific notes, and mark the newest stable version
@@ -78,7 +372,7 @@ The accepted v1.2.5 publication now establishes that path. Consumer acceptance
 still does not include startup/health or an implicit untagged pull. The original
 six-item deferred ledger is retained for separate independent disposition.
 
-## Milestone 2B engineering acceptance — complete
+## Milestone 2B engineering acceptance â€” complete
 
 Accepted main `52ed2054bfe0618ec7c76ba3e541638300feaceb` has tree
 `e25442675684647e251dc2a63fdf12c9bd945ef3`.
@@ -330,7 +624,7 @@ Historical freshness refresh `45939378824` belongs to source
 The standalone v1.2.3 anonymous Docker Engine pull check remains deferred, not
 passed and nonblocking; a later release's consumer check cannot clear it.
 
-### Historical v1.2.1 endpoint retirement — Phase 4A
+### Historical v1.2.1 endpoint retirement â€” Phase 4A
 
 This change removes only these two remaining historical workflow files:
 
@@ -376,7 +670,7 @@ Do not change current protected-environment rules or immutable releases merely
 to make a historical workflow runnable. Git history supplies the original bytes;
 no duplicate workflow, backup tag or archival YAML copy is needed.
 
-### Historical controller and preparer retirement — Phase 4C
+### Historical controller and preparer retirement â€” Phase 4C
 
 Current releases use only the maintained quality/security and combined-release
 workflows. Standard Docker/Compose distribution and the private/internal-network
@@ -497,9 +791,8 @@ Only this job runs on that schedule. The existing Monday 07:23 UTC source builds
 PR/main validation and ordinary manual quality runs remain separate, with the
 monitoring job skipped. Its concurrency lane cannot cancel source validation.
 
-The reviewed target is `.github/published-image.json`: public v1.2.5, published
-source `3ecffee2c85e5bf88b4cfb63921e75d52771d4ca`, Linux/amd64 OCI index
-`sha256:0696f6cb65509208c4ce4af82bba0aabe9b535ebd1dc171cf4ca1e3e46494aed`.
+The reviewed target is the complete immutable tuple in `.github/published-image.json`.
+The synchronization PR updates it only after authenticated publication and consumer acceptance.
 Platform-manifest and configuration pins come from the accepted release evidence.
 Future accepted releases require a reviewed target update; neither main's version
 nor a mutable registry tag automatically selects a new target.

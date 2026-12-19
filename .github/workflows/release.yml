@@ -9,10 +9,14 @@ on:
         required: true
         default: verify
         type: choice
-        options: [verify, release, bootstrap-latest]
+        options: [verify, release, synchronize]
       quality_run_id:
-        description: Exact successful main quality run; no automatic substitution
-        required: true
+        description: Exact main quality run for verify/release; unused for synchronize
+        required: false
+        type: string
+      synchronization_run_id:
+        description: Original successful publication run for metadata-only recovery
+        required: false
         type: string
 
 permissions: {}
@@ -27,6 +31,7 @@ concurrency:
 
 jobs:
   resolve:
+    if: ${{ inputs.operation != 'synchronize' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -34,14 +39,13 @@ jobs:
       actions: read
     outputs:
       publish: ${{ steps.select.outputs.publish }}
-      bootstrap: ${{ steps.select.outputs.bootstrap }}
       version: ${{ steps.select.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Resolve trusted source and exact upstream run
@@ -50,11 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
         run: |
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-resolve selection.json
-          else
-            node scripts/release-integrity.mjs combined-resolve selection.json
-          fi
+          node scripts/release-integrity.mjs combined-resolve selection.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-selection-${{ github.run_id }}-${{ github.run_attempt }}
@@ -82,7 +82,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Locked integrity tooling
@@ -92,7 +92,6 @@ jobs:
           name: release-selection-${{ github.run_id }}-${{ github.run_attempt }}
           path: selection
       - name: Independently re-resolve selection and authenticate upstream archives
-        if: ${{ inputs.operation != 'bootstrap-latest' }}
         env:
           GH_TOKEN: ${{ github.token }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
@@ -111,18 +110,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends skopeo
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-resolve current-selection.json
-            cmp selection/selection.json current-selection.json
-            mkdir -p qualified/runtime
-            cp current-selection.json qualified/selection.json
-            printf '{"auths":{}}\n' > "$RUNNER_TEMP/anonymous-registry.json"
-            skopeo copy --all --preserve-digests --authfile "$RUNNER_TEMP/anonymous-registry.json" "docker://$(node scripts/release-integrity.mjs bootstrap-reference)" oci-archive:qualified/runtime/archive.oci.tar
-            node scripts/release-integrity.mjs bootstrap-prepare qualified
-          else
-            skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/builder/builder.oci.tar docker-daemon:zevyrn-release-builder:scan
-            docker save -o "$RUNNER_TEMP/builder-scan.tar" "$(jq -r .configDigest qualified/builder/builder-identity.json)"
-          fi
+          skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/builder/builder.oci.tar docker-daemon:zevyrn-release-builder:scan
+          docker save -o "$RUNNER_TEMP/builder-scan.tar" "$(jq -r .configDigest qualified/builder/builder-identity.json)"
           skopeo copy --override-os linux --override-arch amd64 oci-archive:qualified/runtime/archive.oci.tar docker-daemon:zevyrn-release-runtime:scan
           node scripts/release-integrity.mjs prepare-scan qualified/runtime/identity.json "$RUNNER_TEMP/runtime-scan.tar" qualified/release-scan-identity.json
       - name: Verified scanner and fresh database
@@ -148,7 +137,7 @@ jobs:
           node scripts/ci-security.mjs report runtime "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json
       - name: Fresh builder vulnerability and file/configuration secret scan
         id: builder_scan
-        if: ${{ !cancelled() && steps.scanner.outcome == 'success' && inputs.operation != 'bootstrap-latest' }}
+        if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
         run: |
@@ -159,23 +148,15 @@ jobs:
         if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
         run: |
           test '${{ steps.runtime_scan.outcome }}' = success
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node --input-type=module -e 'import {readFileSync} from "node:fs";import assert from "node:assert/strict";const r=JSON.parse(readFileSync("qualified/runtime-scan.json"));assert(r.blocked===false&&r.blockingVulnerabilities===0&&r.secrets===0);'
-          else
-            test '${{ steps.builder_scan.outcome }}' = success
-            node scripts/ci-security.mjs trivy "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json "$RUNNER_TEMP/builder-raw.json" qualified/builder-scan.json
-          fi
+          test '${{ steps.builder_scan.outcome }}' = success
+          node scripts/ci-security.mjs trivy "$RUNNER_TEMP/runtime-raw.json" qualified/runtime-scan.json "$RUNNER_TEMP/builder-raw.json" qualified/builder-scan.json
       - name: Sanitized security summary
         if: always()
         env:
           SECURITY_STAGES: >-
             {"scanner":"${{ steps.scanner.outcome }}","runtimeScan":"${{ steps.runtime_scan.outcome }}","builderScan":"${{ steps.builder_scan.outcome }}","security":"${{ steps.security.outcome }}"}
         run: |
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-summary qualified "$SECURITY_STAGES"
-          else
-            node scripts/ci-security.mjs summary qualified "$SECURITY_STAGES"
-          fi
+          node scripts/ci-security.mjs summary qualified "$SECURITY_STAGES"
       - name: Preserve sanitized diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -195,11 +176,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
         run: |
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-seal qualified
-          else
-            node scripts/release-integrity.mjs combined-seal qualified
-          fi
+          node scripts/release-integrity.mjs combined-seal qualified
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: packet
         with:
@@ -212,7 +189,7 @@ jobs:
     needs: [resolve, qualify]
     # Only the exact version tag and successful release-purpose qualification may enter.
     # Verification dispatch can never enter this protected environment.
-    if: ${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && ((github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release'))) || (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.operation == 'bootstrap-latest' && needs.resolve.outputs.bootstrap == 'true' && needs.resolve.outputs.publish == 'false')) }}
+    if: ${{ needs.resolve.outputs.version != '' && needs.qualify.outputs.version == needs.resolve.outputs.version && (github.ref == format('refs/tags/v{0}', needs.resolve.outputs.version) && needs.resolve.outputs.publish == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: zevyrn-ghcr-publication
@@ -233,7 +210,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.22.1'
       - name: Locked integrity tooling from reviewed source
@@ -245,11 +222,7 @@ jobs:
           ARTIFACT_DIGEST: ${{ needs.qualify.outputs.artifact_digest }}
           QUALITY_RUN_ID: ${{ inputs.quality_run_id }}
         run: |
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
-          else
-            node scripts/release-integrity.mjs combined-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
-          fi
+          node scripts/release-integrity.mjs combined-download qualified "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
       - name: Publish immutable qualified graph
         id: promotion
         env:
@@ -262,13 +235,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends skopeo
           # Recheck immediately before registry access, including time spent installing tools.
-          # publish-stable repeats combined-revalidate (or fixed-target bootstrap
-          # revalidation) immediately before writes, after registry-state reads.
-          if [ "$RELEASE_OPERATION" = bootstrap-latest ]; then
-            node scripts/release-integrity.mjs bootstrap-revalidate qualified
-          else
-            node scripts/release-integrity.mjs combined-revalidate qualified
-          fi
+          # publish-stable repeats combined-revalidate immediately before writes,
+          # after registry-state reads.
+          node scripts/release-integrity.mjs combined-revalidate qualified
           umask 077
           auth="$RUNNER_TEMP/release-registry-auth.json"
           trap 'rm -f "$auth"' EXIT
@@ -354,3 +323,67 @@ jobs:
           path: evidence/
           if-no-files-found: warn
           retention-days: 14
+
+
+  synchronization-plan:
+    needs: consumer
+    if: ${{ always() && !cancelled() && (needs.consumer.result == 'success' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'synchronize')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.packet.outputs.artifact-id }}
+      artifact_digest: sha256:${{ steps.packet.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticate completed publication and prepare synchronization only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.synchronization_run_id || github.run_id }}
+        run: node scripts/release-synchronization.mjs prepare "$SYNC_RUN_ID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: packet
+        with:
+          name: release-synchronization-${{ github.run_id }}-${{ github.run_attempt }}
+          path: plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  synchronization-write:
+    needs: synchronization-plan
+    # Only successful authenticated plans may write metadata; never approve or merge PRs.
+    # Emergency stop: cancel queued jobs and restore a literal false gate by normal PR.
+    if: ${{ needs.synchronization-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Reauthenticate same-run plan and synchronize release metadata only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNCHRONIZATION_WRITES_ENABLED: 'true'
+          SYNC_ARTIFACT_ID: ${{ needs.synchronization-plan.outputs.artifact_id }}
+          SYNC_ARTIFACT_DIGEST: ${{ needs.synchronization-plan.outputs.artifact_digest }}
+        run: node scripts/release-synchronization.mjs write plan
