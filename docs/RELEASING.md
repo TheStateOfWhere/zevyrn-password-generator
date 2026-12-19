@@ -252,10 +252,11 @@ not a stable-SemVer validator or a tag-creation restriction. Any such change
 requires separate review of protected tag creation and the source/tag validators,
 while retaining the required owner reviewer. SM-04 changes no environment rule.
 
-SM-05 implements the post-consumer synchronization path below, initially with
-its privileged writer hard-disabled. No live synchronization is implied by CI.
+SM-05 implements the post-consumer synchronization path below. Its reviewed
+writer activation becomes effective only after protected main integration; CI
+does not establish live synchronization acceptance.
 
-## SM-05 automated post-publication synchronization (writer disabled)
+## SM-05 automated post-publication synchronization
 
 The existing release workflow adds `synchronization-plan` after successful
 anonymous consumers. It checks out reviewed current main, requires its successful
@@ -266,9 +267,9 @@ It binds the sealed OCI index to anonymous consumer configuration identity and
 registry index/platform/config bytes. PR and verification artifacts never qualify.
 Historical v1.2.6's failed publication cannot authorize synchronization.
 
-The separate `synchronization-write` job is **hard-disabled by a literal false
-gate**. An owner-reviewed activation PR must remove that gate before the next
-legitimate release; no settings or new credentials are required. It uses only
+The separate `synchronization-write` job is eligible only after a successful
+authenticated synchronization plan. Activation requires no settings or new
+credentials. It uses only
 contents/write, pull-requests/write and actions/read, with no packages authority,
 publication environment, approval or merge operation. Both jobs execute main code,
 not code from the release candidate or generated branch. The writer authenticates
@@ -314,7 +315,15 @@ including while consumer acceptance is unresolved. The retained scan/failure and
 `PUBLISHED_TARGET_SYNCHRONIZATION_PENDING` reason remain visible. Investigate or
 complete the sync PR; do not relax monitoring policy to conceal a failed sync.
 
-Activation and end-to-end metadata writes remain unobserved. CI uses synthetic
+End-to-end metadata writes remain unobserved until the next legitimate release.
+To disable synchronization, cancel queued/running synchronization jobs and restore
+a literal `false &&` gate on `synchronization-write` through a normal protected PR.
+For an immediate stop before that PR merges, an owner can temporarily disable the
+Release qualification and publication workflow in Actions; this also pauses new
+release operations. Re-enable it only after the disabling change is reviewed and
+merged. These are operator instructions, not automatic settings changes.
+
+CI uses synthetic
 fixtures and existing read-only publication records; no test release is created.
 Owners still review/merge maintenance and synchronization PRs, create the normal
 source tag, add its exact environment eligibility and approve protected image
