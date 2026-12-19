@@ -9,7 +9,7 @@ are unchanged by historical endpoint retirement. The event-only
 `.github/workflows/security-maintenance.yml` adds a read-only maintenance planner
 and a separate PR-only writer; it is not a release entry point.
 
-## Automated runtime maintenance proposals â€” inactive writer
+## Automated runtime maintenance proposals - activated writer
 
 SM-03 reuses daily published-image monitoring and the SM-02 metadata utility.
 After a completed scheduled quality run, the follow-up checks that the run is
@@ -213,6 +213,50 @@ preflight was not completed because owner approval preceded Codex resumption;
 mandatory protected checks passed without bypass. Exact approval-click time is
 unavailable. Qualification and consumer pulls do not establish deployment or
 startup acceptance, or formally dispose deferred requirements.
+
+## SM-04 ordinary publication path
+
+The closed v1.2.4 bootstrap is no longer an executable operation. Manual release
+inputs are only `verify` (read-only main) and `release` (exact version-tag
+recovery after separate authorization). Tag pushes retain the same release path.
+There is no supported main-branch alias-only publisher. Historical bootstrap
+source and tests remain in Git history; external incident and acceptance records
+are preserved. The fixed v1.2.4 provenance anchor remains read-only, so authenticating
+an older legitimate latest image does not confer renewed promotion eligibility.
+
+| Retired responsibility | Maintained mechanism and guarantee | Regression coverage |
+| --- | --- | --- |
+| Separate bootstrap resolver, downloader and sealing commands | Existing combined resolver, authenticated runtime/builder/browser archives and release receipt | Source/run/attempt/artifact/checksum/ZIP, substituted archive, expired evidence and non-promotable receipt tests |
+| Alternate runtime-only bootstrap security path | Both ordinary runtime and builder reports remain mandatory; policies unchanged | Release shell ordering, security binding and scanner failure tests |
+| Alias-only coordinator branch | Immutable version collision check, version-first publication, then ordered latest advancement | Owner/freshness rejection, digest preservation, concurrency, partial failure and historical latest tests |
+
+Skopeo remains the standard `copy --all --preserve-digests` promotion tool. The
+small registry metadata reader remains because it authenticates raw index,
+manifest and config bytes without downloading or transforming the image graph.
+GitHub artifact retrieval still checks the API artifact ID/digest and validates
+ZIP semantics before extraction. Replacing those checks with a warning-only
+checksum or extraction-first download would weaken the current boundary.
+Retained OCI-to-Docker scan conversions remain necessary for the existing
+configuration-secret scanner; no transformation or image rebuild was added.
+
+Post-approval revalidation remains immediately before registry access and again
+before each write. The 24-hour qualification and one-hour database limits,
+protected owner approval, strict candidate versus historical-image validation,
+consumer pulls and partial-publication diagnostics remain mandatory. A partial
+publication is not permission to rerun or overwrite a version; review registry
+state and the recorded outcome before separately authorizing recovery.
+
+Publication environment eligibility remains exact-version-tag only. A future
+`v*` environment tag pattern could remove per-version administration, but it is
+not a stable-SemVer validator or a tag-creation restriction. Any such change
+requires separate review of protected tag creation and the source/tag validators,
+while retaining the required owner reviewer. SM-04 changes no environment rule.
+
+SM-05's integration point is successful anonymous consumer verification, using
+the already authenticated version/source/index/platform/config tuple. Metadata
+synchronization must be independently retryable without republishing images.
+GitHub Release creation and documentation/monitoring updates remain manual until
+separately implemented; no SM-05 automation is included here.
 
 ## GitHub Release metadata after successful publication
 
