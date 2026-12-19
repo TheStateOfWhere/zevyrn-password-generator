@@ -9,10 +9,14 @@ on:
         required: true
         default: verify
         type: choice
-        options: [verify, release]
+        options: [verify, release, synchronize]
       quality_run_id:
-        description: Exact successful main quality run; no automatic substitution
-        required: true
+        description: Exact main quality run for verify/release; unused for synchronize
+        required: false
+        type: string
+      synchronization_run_id:
+        description: Original successful publication run for metadata-only recovery
+        required: false
         type: string
 
 permissions: {}
@@ -27,6 +31,7 @@ concurrency:
 
 jobs:
   resolve:
+    if: ${{ inputs.operation != 'synchronize' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -318,3 +323,66 @@ jobs:
           path: evidence/
           if-no-files-found: warn
           retention-days: 14
+
+
+  synchronization-plan:
+    needs: consumer
+    if: ${{ always() && !cancelled() && (needs.consumer.result == 'success' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'synchronize')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.packet.outputs.artifact-id }}
+      artifact_digest: sha256:${{ steps.packet.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticate completed publication and prepare synchronization only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.synchronization_run_id || github.run_id }}
+        run: node scripts/release-synchronization.mjs prepare "$SYNC_RUN_ID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: packet
+        with:
+          name: release-synchronization-${{ github.run_id }}-${{ github.run_attempt }}
+          path: plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  synchronization-write:
+    needs: synchronization-plan
+    # Separate owner-reviewed activation PR must remove only this literal false gate.
+    if: ${{ false && needs.synchronization-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Reauthenticate same-run plan and synchronize release metadata only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNCHRONIZATION_WRITES_ENABLED: 'true'
+          SYNC_ARTIFACT_ID: ${{ needs.synchronization-plan.outputs.artifact_id }}
+          SYNC_ARTIFACT_DIGEST: ${{ needs.synchronization-plan.outputs.artifact_digest }}
+        run: node scripts/release-synchronization.mjs write plan

@@ -10,6 +10,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {repository,repositoryId,qualityZip,validateMonitoringEvidence,releaseFreshness} from './release-integrity.mjs';
 import {publishedImage} from './ci-security.mjs';
 import {metadataFiles,planSynchronization} from './sync-dependencies.mjs';
+import {monitoringTransition} from './release-synchronization.mjs';
 
 export const branch='automation/runtime-security-maintenance',issue=37;
 const statePrefix='<!-- zevyrn-runtime-maintenance ',stateSuffix=' -->';
@@ -187,6 +188,7 @@ async function prepare(output){
   const context=currentMain(),event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));assert(process.env.GITHUB_REPOSITORY===repository&&event.repository?.id===repositoryId,'WRONG_REPOSITORY');
   assert(event.workflow_run?.event==='schedule'&&event.workflow_run.head_branch==='main','UNTRUSTED_TRIGGER');
   const record=await monitorInput(event.workflow_run.id,event.workflow_run);if(!record){writeFileSync(output,JSON.stringify({action:'ignore',reason:'NOT_A_PUBLISHED_MONITOR_RUN'})+'\n');return;}
+  if(await monitoringTransition(publishedImage())){writeFileSync(output,JSON.stringify({action:'ignore',reason:'PUBLISHED_TARGET_SYNCHRONIZATION_PENDING'})+'\n');return;}
   const baseline=files(),current=JSON.parse(baseline['scripts/dependency-metadata.json']),state=decodeState(pages(`issues/${issue}/comments`)),pulls=pages('pulls?state=open');
   const sourceState=relevantSource();let upstream=null,preliminary=maintenancePlan(record,current,null,sourceState,pulls);
   let resolutionError=null;if(preliminary.reason==='UPSTREAM_RESOLUTION_REQUIRED')try{upstream=resolveUpstream(current);}catch(error){const code=error.message?.split('\n')[0];resolutionError=/^[A-Z_]+$/.test(code)?code:'UPSTREAM_TOOL_FAILURE';}
@@ -200,6 +202,7 @@ async function publish(directory){
   const bytes=download(id);assert(bytes.length<=1024*1024,'OVERSIZED_PLAN');await qualityZip(bytes,digest,directory,{files:['plan.json']});
   const packet=JSON.parse(readFileSync(join(directory,'plan.json'),'utf8'));if(packet.action==='ignore')return;
   validatePlanFreshness(packet);
+  assert(!await monitoringTransition(publishedImage()),'PUBLISHED_TARGET_SYNCHRONIZATION_PENDING');
   assert(equal(currentMain(),{source:packet.context.source,tree:packet.context.tree})&&packet.sourceState===relevantSource(),'SOURCE_CHANGED');
   const baseline=files(),changes=packet.plan.action==='candidate'?candidateFiles(packet.plan,baseline):{};assert(equal(packet.hashes,Object.fromEntries(Object.entries(changes).map(([p,text])=>[p,hash(text)]))),'CANDIDATE_HASH_MISMATCH');
   const io={state:()=>decodeState(pages(`issues/${issue}/comments`)),pulls:()=>pages('pulls?state=open'),reserve:(id,body)=>api(id?`issues/comments/${id}`:`issues/${issue}/comments`,id?'PATCH':'POST',{body}).id,

@@ -158,7 +158,7 @@ test('retired release entry points are absent and active manual recovery contrac
   assert(Object.hasOwn(quality.on,'workflow_dispatch'));assert.deepEqual(quality.on.push,{branches:['main']});
   assert(Object.hasOwn(quality.on,'pull_request'));
   const release=yaml.parse(await read('.github/workflows/release.yml'));
-  assert.deepEqual(release.on.workflow_dispatch.inputs.quality_run_id,{description:'Exact successful main quality run; no automatic substitution',required:true,type:'string'});
+  assert.deepEqual(release.on.workflow_dispatch.inputs.quality_run_id,{description:'Exact main quality run for verify/release; unused for synchronize',required:false,type:'string'});
   const resolve=release.jobs.resolve.steps.find(s=>s.id==='select');
   assert.equal(resolve.env.QUALITY_RUN_ID,'${{ inputs.quality_run_id }}');
   assert(resolve.run.includes('node scripts/release-integrity.mjs combined-resolve selection.json'));
@@ -223,11 +223,11 @@ test('combined release isolates manual verification and requires exact source-ve
   const {yaml}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
   const w=yaml.parse(await read('.github/workflows/release.yml'));
   assert.deepEqual(Object.keys(w.on).sort(),['push','workflow_dispatch']);assert.deepEqual(w.on.push,{tags:['v*']});
-  assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs),['operation','quality_run_id']);
-  assert.deepEqual(w.on.workflow_dispatch.inputs.operation.options,['verify','release']);assert.equal(w.on.workflow_dispatch.inputs.operation.default,'verify');
+  assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs),['operation','quality_run_id','synchronization_run_id']);
+  assert.deepEqual(w.on.workflow_dispatch.inputs.operation.options,['verify','release','synchronize']);assert.equal(w.on.workflow_dispatch.inputs.operation.default,'verify');
   assert.deepEqual(w.permissions,{});assert.equal(w.env.LIVE_PUBLICATION_ENABLED,'true');
   assert.equal(w.concurrency.group,'zevyrn-ghcr-stable-publication');assert.equal(w.concurrency['cancel-in-progress'],false);
-  assert.deepEqual(Object.keys(w.jobs),['resolve','qualify','publish','consumer']);
+  assert.deepEqual(Object.keys(w.jobs),['resolve','qualify','publish','consumer','synchronization-plan','synchronization-write']);
   const {resolve:resolveJob,qualify,publish,consumer}=w.jobs;
   for(const job of [resolveJob,qualify]){assert.deepEqual(job.permissions,{contents:'read',actions:'read'});assert(!job.environment&&!job.secrets);}
   assert.deepEqual(publish.needs,['resolve','qualify']);assert.deepEqual(publish.permissions,{contents:'read',actions:'read',packages:'write'});
