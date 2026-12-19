@@ -361,8 +361,9 @@ jobs:
 
   synchronization-write:
     needs: synchronization-plan
-    # Separate owner-reviewed activation PR must remove only this literal false gate.
-    if: ${{ false && needs.synchronization-plan.result == 'success' }}
+    # Only successful authenticated plans may write metadata; never approve or merge PRs.
+    # Emergency stop: cancel queued jobs and restore a literal false gate by normal PR.
+    if: ${{ needs.synchronization-plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
