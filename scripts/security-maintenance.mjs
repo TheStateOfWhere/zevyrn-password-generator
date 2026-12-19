@@ -34,6 +34,8 @@ function git(...args){return command('git',args).trim();}
 function files(){return Object.fromEntries(metadataFiles.map(p=>[p,readFileSync(p,'utf8')]));}
 function relevantSource(){return hash(git('ls-tree','-r','HEAD','--','Dockerfile','package.json','package-lock.json','scripts','src','public','tests','.github/workflows'));}
 const knownFloors=m=>({...m.upgradeFloors,...m.baseFloors});
+const runtimeDependabot=p=>p.user?.login==='dependabot[bot]'&&p.head?.ref?.startsWith('dependabot/docker/nginx-');
+const installedMeets=(upstream,name,minimum)=>typeof upstream.installed[name]==='string'&&compare(upstream.installed[name],minimum)>=0;
 export function authenticateMonitor(record,provenance,target,now=Date.now()){
   const {run,workflow,artifact,source,jobs}=provenance;
   assert(run.repository?.id===repositoryId&&run.head_repository?.id===repositoryId&&run.head_branch==='main'&&run.event==='schedule','UNTRUSTED_MONITOR_RUN');
@@ -70,7 +72,8 @@ export function validateUpstream(upstream,current){
   assert(next&&old&&next.split('.').slice(0,2).join('.')===old.split('.').slice(0,2).join('.'),'NGINX_TRACK_REVIEW_REQUIRED');
   assert(compare(next+'-r0',old+'-r0')>=0,'UPSTREAM_DOWNGRADE');
   assert(equal(upstream.environment.map(e=>e.split('=')[0]),current.environment.map(e=>e.split('=')[0])),'ENVIRONMENT_REVIEW_REQUIRED');
-  for(const name of Object.keys(knownFloors(current))){assert(version.test(upstream.installed[name])&&version.test(upstream.available[name]),'PACKAGE_AVAILABILITY_UNVERIFIED');}
+  for(const name of Object.keys(knownFloors(current))){assert((upstream.installed[name]===null||version.test(upstream.installed[name]))&&version.test(upstream.available[name]),'PACKAGE_AVAILABILITY_UNVERIFIED');}
+  for(const name of Object.keys(current.baseFloors))assert(typeof upstream.installed[name]==='string','BASE_PACKAGE_INVENTORY_MISSING');
   return upstream;
 }
 export function resolveUpstream(current,exec=command,pinnedOnly=false){
@@ -91,8 +94,9 @@ export function resolveUpstream(current,exec=command,pinnedOnly=false){
     const alpine=container('/bin/cat',['/etc/alpine-release']).trim().match(/^(3\.\d+)\.\d+$/)?.[1];assert(alpine,'DISTRIBUTION_REVIEW_REQUIRED');
     const repositories=container('/bin/cat',['/etc/apk/repositories']).trim().split(/\r?\n/);assert(equal([...repositories].sort(),['community','main'].map(r=>`https://dl-cdn.alpinelinux.org/alpine/v${alpine}/${r}`).sort()),'REPOSITORY_REVIEW_REQUIRED');
     // With package arguments apk info defaults to description/web/size fields.
-    const installed={};for(const line of container('/sbin/apk',['info','-v']).trim().split(/\r?\n/)){const name=names.find(n=>line.startsWith(n+'-')&&version.test(line.slice(n.length+1)));if(name){assert(!installed[name],'PACKAGE_INVENTORY_INVALID');installed[name]=line.slice(name.length+1);}}
-    assert(Object.keys(installed).length===names.length,'PACKAGE_INVENTORY_MISSING');
+    const installed=Object.fromEntries(names.map(n=>[n,null]));for(const line of container('/sbin/apk',['info','-v']).trim().split(/\r?\n/)){const name=names.find(n=>line.startsWith(n+'-')&&version.test(line.slice(n.length+1)));if(name){assert(installed[name]===null,'PACKAGE_INVENTORY_INVALID');installed[name]=line.slice(name.length+1);}}
+    // Approved apk-add targets such as openssl need not be preinstalled in the upstream base.
+    assert(Object.keys(current.baseFloors).every(n=>typeof installed[n]==='string'),'BASE_PACKAGE_INVENTORY_MISSING');
     // apk authenticates the stock repository indexes with the verified official image's keys.
     const available=policyVersions(container('/sbin/apk',['--no-cache','--no-progress','policy',...names]),names,repositories);
     return {indexDigest,platformDigest:matches[0].digest,environment:config[0].Config.Env,alpine,repositories,installed,available};
@@ -104,7 +108,8 @@ export function resolveUpstream(current,exec=command,pinnedOnly=false){
 export function maintenancePlan(record,current,upstream,sourceState,openPRs=[],state=null){
   assert(/^[a-f0-9]{64}$/.test(sourceState),'INVALID_SOURCE_STATE');
   const findings=(record.scan?.results??[]).flatMap(r=>r.vulnerabilities).map(v=>({id:v.id,package:v.package,installed:v.installed,fixed:v.fixed,severity:v.severity})).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  const fingerprint=hash({target:record.target,findings,classification:record.classification,sourceState,upstream});
+  const proposals=openPRs.filter(runtimeDependabot).map(p=>({number:p.number,head:p.head.sha,branch:p.head.ref})).sort((a,b)=>a.number-b.number);
+  const fingerprint=hash({target:record.target,findings,classification:record.classification,sourceState,upstream,proposals});
   const result=(action,reason,metadata=null)=>({schemaVersion:1,fingerprint,action,reason,metadata,findings:findings.map(v=>({id:/^CVE-\d{4}-\d{4,}$/.test(v.id)?v.id:'unavailable',package:/^[a-z][a-z0-9_-]*$/.test(v.package)?v.package:'unavailable',installed:version.test(v.installed)?v.installed:'unavailable',fixed:version.test(v.fixed)?v.fixed:'unavailable',severity:['HIGH','CRITICAL','MEDIUM','LOW','UNKNOWN'].includes(v.severity)?v.severity:'UNKNOWN'}))});
   if(state?.fingerprint===fingerprint)return result('ignore','UNCHANGED_ATTEMPT');
   if(record.classification==='ACCEPTED')return result('ignore','NO_BLOCKING_FINDINGS');
@@ -120,11 +125,11 @@ export function maintenancePlan(record,current,upstream,sourceState,openPRs=[],s
     if(!Object.hasOwn(metadata.upgradeFloors,v.package)||!version.test(v.fixed))continue;
     if(compare(upstream.available[v.package],v.fixed)>=0&&compare(v.fixed,metadata.upgradeFloors[v.package])>0)metadata.upgradeFloors[v.package]=v.fixed;
   }
-  for(const v of blockers){const minimum=knownFloors(metadata)[v.package];if(compare(minimum,v.fixed)<0||compare(upstream.available[v.package],minimum)<0&&compare(upstream.installed[v.package],minimum)<0)return result('issue','NO_SUPPORTED_AVAILABLE_FIX');}
+  for(const v of blockers){const minimum=knownFloors(metadata)[v.package];if(compare(minimum,v.fixed)<0||compare(upstream.available[v.package],minimum)<0&&!installedMeets(upstream,v.package,minimum))return result('issue','NO_SUPPORTED_AVAILABLE_FIX');}
   if(Object.entries(metadata.baseFloors).some(([name,minimum])=>compare(upstream.installed[name],minimum)<0))return result('issue','BASE_PACKAGE_FLOOR_UNSATISFIED');
-  if(Object.entries(metadata.upgradeFloors).some(([name,minimum])=>compare(upstream.available[name],minimum)<0&&compare(upstream.installed[name],minimum)<0))return result('issue','NO_SUPPORTED_AVAILABLE_FIX');
+  if(Object.entries(metadata.upgradeFloors).some(([name,minimum])=>compare(upstream.available[name],minimum)<0&&!installedMeets(upstream,name,minimum)))return result('issue','NO_SUPPORTED_AVAILABLE_FIX');
   if(equal(metadata,current))return result('ignore','NO_DEPENDENCY_CHANGE');
-  if(openPRs.some(p=>p.user?.login==='dependabot[bot]'&&p.head?.ref?.startsWith('dependabot/docker/nginx-')))return result('issue','EXISTING_DEPENDABOT_NGINX_PROPOSAL');
+  if(openPRs.some(runtimeDependabot))return result('issue','EXISTING_DEPENDABOT_NGINX_PROPOSAL');
   return result('candidate','COMPATIBLE_FIX_AVAILABLE',metadata);
 }
 export function candidateFiles(plan,baseline){
@@ -145,6 +150,7 @@ export function writeProposal(plan,context,baseline,io){
   assert(commit.test(context.source)&&commit.test(context.tree)&&/^[a-f0-9]{64}$/.test(plan.fingerprint),'INVALID_PLAN_CONTEXT');
   assert(['candidate','issue','ignore'].includes(plan.action)&&/^[A-Z_]+$/.test(plan.reason)&&Number.isSafeInteger(context.monitorRun)&&context.monitorRun>0,'INVALID_PLAN');
   const state=io.state(),pulls=io.pulls();if(state?.fingerprint===plan.fingerprint||plan.action==='ignore')return {status:'no-op'};
+  if(plan.action==='candidate')assert(!pulls.some(runtimeDependabot),'DEPENDABOT_PROPOSAL_CHANGED');
   const existing=pulls.filter(p=>p.head?.ref===branch);assert(existing.length<=1,'AMBIGUOUS_MAINTENANCE_PR');
   if(existing.length)assert(existing[0].user.login==='github-actions[bot]'&&state?.head===existing[0].head.sha,'HUMAN_BRANCH_REVIEW_REQUIRED');
   const changes=plan.action==='candidate'?candidateFiles(plan,baseline):null;
@@ -153,7 +159,9 @@ export function writeProposal(plan,context,baseline,io){
   const commentId=io.reserve(state?.commentId,stateBody(progress,plan));
   if(!changes)return {status:'reported'};
   const currentHead=io.branch();assert(!currentHead||currentHead===state?.head,'HUMAN_BRANCH_REVIEW_REQUIRED');
-  const head=io.commit(changes,context,currentHead);io.updateBranch(head,currentHead);progress={...progress,head};io.reserve(commentId,stateBody(progress,plan));
+  const head=io.commit(changes,context,currentHead);
+  if(head===null){assert(currentHead,'INVALID_NO_OP_CANDIDATE');io.reserve(commentId,stateBody(progress,plan));return {status:'no-op-candidate',pr:progress.pr};}
+  io.updateBranch(head,currentHead);progress={...progress,head};io.reserve(commentId,stateBody(progress,plan));
   const summary=plan.findings.map(f=>'- '+f.id+' '+f.severity+' ('+f.package+': '+f.installed+' -> '+f.fixed+')').join('\n');
   const pr=io.pull(existing[0]?.number,{title:'Fix supported published runtime vulnerabilities',head:branch,base:'main',body:'Automated security maintenance for #37.\n\n'+statePrefix+plan.fingerprint+stateSuffix+'\nPublished findings have supported upstream fixes. Exact image, floor and compiler metadata checks remain mandatory.\nApprove normal required workflows if GitHub requests it; no auto-merge or publication.\n\n'+summary+'\n\nReviewed runtime metadata:\n```json\n'+JSON.stringify(plan.metadata,null,2)+'\n```\nSource: `'+context.source+'`\nMonitoring run: https://github.com/'+repository+'/actions/runs/'+context.monitorRun+'\n'});
   progress={...progress,head,pr};io.reserve(commentId,stateBody(progress,plan));return {status:'proposed',pr,head};
@@ -190,7 +198,7 @@ async function publish(directory){
   const baseline=files(),changes=packet.plan.action==='candidate'?candidateFiles(packet.plan,baseline):{};assert(equal(packet.hashes,Object.fromEntries(Object.entries(changes).map(([p,text])=>[p,hash(text)]))),'CANDIDATE_HASH_MISMATCH');
   const io={state:()=>decodeState(pages(`issues/${issue}/comments`)),pulls:()=>pages('pulls?state=open'),reserve:(id,body)=>api(id?`issues/comments/${id}`:`issues/${issue}/comments`,id?'PATCH':'POST',{body}).id,
     branch:()=>{const refs=api('git/matching-refs/heads/automation/runtime-security-maintenance');assert(refs.length<=1,'AMBIGUOUS_BRANCH');return refs[0]?.object.sha??null;},
-    commit:(changes,ctx,old)=>{const tree=api('git/trees','POST',{base_tree:ctx.tree,tree:Object.entries(changes).map(([path,content])=>({path,mode:'100644',type:'blob',content}))});return api('git/commits','POST',{message:'Fix supported runtime vulnerabilities\n\nMaintenance '+packet.plan.fingerprint,tree:tree.sha,parents:[ctx.source,...(old&&old!==ctx.source?[old]:[])]}).sha;},
+    commit:(changes,ctx,old)=>{const tree=api('git/trees','POST',{base_tree:ctx.tree,tree:Object.entries(changes).map(([path,content])=>({path,mode:'100644',type:'blob',content}))});if(old&&api(`git/commits/${old}`).tree.sha===tree.sha)return null;return api('git/commits','POST',{message:'Fix supported runtime vulnerabilities\n\nMaintenance '+packet.plan.fingerprint,tree:tree.sha,parents:[ctx.source,...(old&&old!==ctx.source?[old]:[])]}).sha;},
     updateBranch:(head,old)=>old?api(`git/refs/heads/${branch}`,'PATCH',{sha:head,force:false}):api('git/refs','POST',{ref:'refs/heads/'+branch,sha:head}),
     pull:(number,data)=>api(number?`pulls/${number}`:'pulls',number?'PATCH':'POST',number?{title:data.title,body:data.body}:data).number};
   console.log(JSON.stringify(writeProposal(packet.plan,packet.context,baseline,io)));

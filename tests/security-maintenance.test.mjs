@@ -65,11 +65,11 @@ test('complete upstream resolver uses installed listing, exact digests and crede
       assert.equal(args[0],'run');assert(args.includes('--read-only')&&args.includes('no-new-privileges'));
       if(args.at(-1)==='/etc/alpine-release')return '3.24.1\n';
       if(args.at(-1)==='/etc/apk/repositories')return u.repositories.join('\n')+'\n';
-      if(args.includes('info')){assert.deepEqual(args.slice(-2),['info','-v']);listings++;return Object.entries({...m.upgradeFloors,...m.baseFloors}).map(([n,v])=>n+'-'+v).join('\n')+'\nalpine-baselayout-3.7.2-r1\n';}
+      if(args.includes('info')){assert.deepEqual(args.slice(-2),['info','-v']);listings++;return Object.entries({...m.upgradeFloors,...m.baseFloors}).filter(([n])=>n!=='openssl').map(([n,v])=>n+'-'+v).join('\n')+'\nalpine-baselayout-3.7.2-r1\n';}
       assert(args.includes('policy')&&!args.includes('--allow-untrusted'));
       return Object.entries({...m.upgradeFloors,...m.baseFloors}).map(([n,v])=>n+' policy:\n  '+v+':\n    '+u.repositories[0]).join('\n')+'\n';
     };
-    const result=resolveUpstream(m,exec,true);assert.equal(listings,1);assert.equal(result.installed.busybox,m.upgradeFloors.busybox);assert.equal(result.indexDigest,digest(index));
+    const result=resolveUpstream(m,exec,true);assert.equal(listings,1);assert.equal(result.installed.busybox,m.upgradeFloors.busybox);assert.equal(result.installed.openssl,null);assert.equal(result.available.openssl,m.upgradeFloors.openssl);assert.equal(result.indexDigest,digest(index));
   }finally{if(previous===undefined)delete process.env.DOCKER_CONFIG;else process.env.DOCKER_CONFIG=previous;rmSync(directory,{recursive:true,force:true});}
 });
 test('compatible available fix creates metadata candidate; absent, resolved and no-op cases do not create PRs',()=>{
@@ -104,7 +104,8 @@ test('fingerprint ignores run/clock churn but reconsiders changed upstream, advi
   assert.notEqual(maintenancePlan(f.record,current(),upstream(),'f'.repeat(64)).fingerprint,p.fingerprint);
 });
 test('existing Dependabot runtime proposals block competing PRs; Node proposals remain independent',()=>{
-  assert.equal(planFor(fixture(),current(),upstream(),[{user:{login:'dependabot[bot]'},head:{ref:'dependabot/docker/nginx-1.31.0-alpine'}}]).reason,'EXISTING_DEPENDABOT_NGINX_PROPOSAL');
+  const held=planFor(fixture(),current(),upstream(),[{number:12,user:{login:'dependabot[bot]'},head:{ref:'dependabot/docker/nginx-1.31.0-alpine'}}]);
+  assert.equal(held.reason,'EXISTING_DEPENDABOT_NGINX_PROPOSAL');assert.equal(planFor(fixture(),current(),upstream(),[],{fingerprint:held.fingerprint}).action,'candidate');
   assert.equal(planFor(fixture(),current(),upstream(),[{user:{login:'dependabot[bot]'},head:{ref:'dependabot/docker/node-26-alpine'}}]).action,'candidate');
 });
 function fakeIO(){
@@ -128,6 +129,8 @@ test('writer reserves once, uses one branch, rejects human changes and never rep
   const failure=fakeIO();failure.commit=()=>{throw Error('Simulated infrastructure failure');};assert.throws(()=>writeProposal(p,ctx,baseline(),failure));assert.equal(writeProposal(p,ctx,baseline(),failure).status,'no-op');
   const human=fakeIO();human.pulls=()=>[{number:5,user:{login:'owner'},head:{ref:branch,sha:source}}];assert.throws(()=>writeProposal(p,ctx,baseline(),human));assert.equal(human.calls.length,0);
   const raced=fakeIO();raced.branch=()=>source;assert.throws(()=>writeProposal(p,ctx,baseline(),raced));assert.deepEqual(raced.calls,['reserve']);
+  const overlap=fakeIO();overlap.pulls=()=>[{user:{login:'dependabot[bot]'},head:{ref:'dependabot/docker/nginx-1.31-alpine'}}];assert.throws(()=>writeProposal(p,ctx,baseline(),overlap));assert.equal(overlap.calls.length,0);
+  const unchanged={...p,fingerprint:'0'.repeat(64)};io.commit=()=>null;assert.equal(writeProposal(unchanged,ctx,baseline(),io).status,'no-op-candidate');assert.equal(io.calls.filter(c=>c==='branch').length,1);
 });
 test('state parsing trusts only one bot marker and rejects malformed state',()=>{
   assert.equal(decodeState([{user:{login:'owner'},body:'<!-- zevyrn-runtime-maintenance untrusted -->'}]),null);
