@@ -57,9 +57,9 @@ jobs:
 
   propose:
     needs: plan
-    # INACTIVE: separate owner review and repository PR-token authorization required.
-    # No dispatch input, repository variable or artifact can enable this literal gate.
-    if: ${{ false && needs.plan.result == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id && github.repository == 'TheStateOfWhere/zevyrn-password-generator' }}
+    # Only authenticated scheduled-main plans can enter this PR-only writer.
+    # Emergency stop: disable this workflow, then restore a literal false gate by PR.
+    if: ${{ needs.plan.result == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id && github.repository == 'TheStateOfWhere/zevyrn-password-generator' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
