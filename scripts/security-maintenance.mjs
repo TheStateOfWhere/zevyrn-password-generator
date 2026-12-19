@@ -90,12 +90,14 @@ export function resolveUpstream(current,exec=command,pinnedOnly=false){
     const container=(entry,args)=>run('docker',['run','--rm','--pull','never','--platform','linux/amd64','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--pids-limit','32','--memory','128m','--tmpfs','/tmp:rw,noexec,nosuid,size=32m','--tmpfs','/var/cache/apk:rw,noexec,nosuid,size=32m','--entrypoint',entry,image,...args]);
     const alpine=container('/bin/cat',['/etc/alpine-release']).trim().match(/^(3\.\d+)\.\d+$/)?.[1];assert(alpine,'DISTRIBUTION_REVIEW_REQUIRED');
     const repositories=container('/bin/cat',['/etc/apk/repositories']).trim().split(/\r?\n/);assert(equal([...repositories].sort(),['community','main'].map(r=>`https://dl-cdn.alpinelinux.org/alpine/v${alpine}/${r}`).sort()),'REPOSITORY_REVIEW_REQUIRED');
-    const installed={};for(const line of container('/sbin/apk',['info','-v',...names]).trim().split(/\r?\n/)){const name=names.find(n=>line.startsWith(n+'-')&&version.test(line.slice(n.length+1)));assert(name&&!installed[name],'PACKAGE_INVENTORY_INVALID');installed[name]=line.slice(name.length+1);}
+    // With package arguments apk info defaults to description/web/size fields.
+    const installed={};for(const line of container('/sbin/apk',['info','-v']).trim().split(/\r?\n/)){const name=names.find(n=>line.startsWith(n+'-')&&version.test(line.slice(n.length+1)));if(name){assert(!installed[name],'PACKAGE_INVENTORY_INVALID');installed[name]=line.slice(name.length+1);}}
+    assert(Object.keys(installed).length===names.length,'PACKAGE_INVENTORY_MISSING');
     // apk authenticates the stock repository indexes with the verified official image's keys.
     const available=policyVersions(container('/sbin/apk',['--no-cache','--no-progress','policy',...names]),names,repositories);
     return {indexDigest,platformDigest:matches[0].digest,environment:config[0].Config.Env,alpine,repositories,installed,available};
   }
-  const approved=inspect(current.image);assert(approved.indexDigest===current.image.split('@')[1],'APPROVED_BASE_IDENTITY_MISMATCH');
+  const approved=inspect(current.image);assert(approved.indexDigest===current.image.split('@')[1]&&approved.platformDigest===current.platformDigest,'APPROVED_BASE_IDENTITY_MISMATCH');
   const track=current.image.match(/^nginx:(\d+\.\d+)\.\d+-alpine@/)[1],next=pinnedOnly?approved:inspect('nginx:'+track+'-alpine');
   return validateUpstream({...next,approvedAlpine:approved.alpine},current);
 }

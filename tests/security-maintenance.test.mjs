@@ -1,11 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {approvedTrivy} from '../scripts/ci-security.mjs';
 import {repository,repositoryId} from '../scripts/release-integrity.mjs';
 import {metadataFiles} from '../scripts/sync-dependencies.mjs';
-import {authenticateMonitor,policyVersions,validateUpstream,maintenancePlan,candidateFiles,decodeState,writeProposal,branch,compare} from '../scripts/security-maintenance.mjs';
+import {authenticateMonitor,policyVersions,validateUpstream,resolveUpstream,maintenancePlan,candidateFiles,decodeState,writeProposal,branch,compare} from '../scripts/security-maintenance.mjs';
 const root=new URL('../',import.meta.url),read=p=>readFileSync(new URL(p,root),'utf8');
 const fullSource={skip:!existsSync(new URL('../.github/',import.meta.url))&&'Source-only workflow/metadata contracts'};
 const digest='sha256:'+'c'.repeat(64),source='a'.repeat(40),tree='b'.repeat(40),now=Date.UTC(2026,11,18,12);
@@ -44,6 +47,30 @@ test('standard APK policy parsing requires signed official repository availabili
   assert.throws(()=>policyVersions(text.replace(repos[0],'https://untrusted.invalid/main'),['busybox'],repos));
   assert.throws(()=>policyVersions('busybox policy:\n  1.37.0-r35:\n    lib/apk/db/installed\n',['busybox'],repos));
   assert.throws(()=>policyVersions(text.replace('1.37.0-r36','run-command'),['busybox'],repos));
+});
+test('complete upstream resolver uses installed listing, exact digests and credential-free subprocesses',()=>{
+  const m=current(),u=upstream(m),directory=mkdtempSync(join(tmpdir(),'zevyrn-upstream-')),previous=process.env.DOCKER_CONFIG;
+  const digest=text=>'sha256:'+createHash('sha256').update(text).digest('hex');
+  const manifest=JSON.stringify({schemaVersion:2,config:{digest:'sha256:'+'d'.repeat(64)}}),platform=digest(manifest);
+  const index=JSON.stringify({schemaVersion:2,manifests:[{digest:platform,platform:{os:'linux',architecture:'amd64'}}]});
+  m.image=m.image.split('@')[0]+'@'+digest(index);m.platformDigest=platform;
+  writeFileSync(join(directory,'config.json'),'{}');writeFileSync(join(directory,'auth.json'),'{"auths":{}}');process.env.DOCKER_CONFIG=directory;
+  let listings=0;
+  try{
+    const exec=(bin,args,options)=>{
+      assert(!Object.keys(options.env).some(k=>/TOKEN|SECRET|PASSWORD|AUTH/i.test(k)));
+      if(bin==='skopeo')return args.at(-1).endsWith(platform)?manifest:index;
+      if(args[0]==='pull')return '';
+      if(args[0]==='image')return JSON.stringify([{Id:'sha256:'+'d'.repeat(64),Os:'linux',Architecture:'amd64',Config:{Env:m.environment}}]);
+      assert.equal(args[0],'run');assert(args.includes('--read-only')&&args.includes('no-new-privileges'));
+      if(args.at(-1)==='/etc/alpine-release')return '3.24.1\n';
+      if(args.at(-1)==='/etc/apk/repositories')return u.repositories.join('\n')+'\n';
+      if(args.includes('info')){assert.deepEqual(args.slice(-2),['info','-v']);listings++;return Object.entries({...m.upgradeFloors,...m.baseFloors}).map(([n,v])=>n+'-'+v).join('\n')+'\nalpine-baselayout-3.7.2-r1\n';}
+      assert(args.includes('policy')&&!args.includes('--allow-untrusted'));
+      return Object.entries({...m.upgradeFloors,...m.baseFloors}).map(([n,v])=>n+' policy:\n  '+v+':\n    '+u.repositories[0]).join('\n')+'\n';
+    };
+    const result=resolveUpstream(m,exec,true);assert.equal(listings,1);assert.equal(result.installed.busybox,m.upgradeFloors.busybox);assert.equal(result.indexDigest,digest(index));
+  }finally{if(previous===undefined)delete process.env.DOCKER_CONFIG;else process.env.DOCKER_CONFIG=previous;rmSync(directory,{recursive:true,force:true});}
 });
 test('compatible available fix creates metadata candidate; absent, resolved and no-op cases do not create PRs',()=>{
   const f=fixture(),m=current(),u=upstream(m);assert.equal(planFor(f,m,u).action,'candidate');
