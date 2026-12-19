@@ -82,10 +82,18 @@ function builder() {
   const r=runtime();r.Results[0].Target='builder.tar (alpine 3.24.2)';
   r.Results[0].Packages=[{Name:'alpine-baselayout',Version:'3.7.2-r1'}];
   r.Results.push({Target:'Node.js',Class:'lang-pkgs',Type:'node-pkg',Packages:[
-    ['@typescript/typescript6','6.0.2','@typescript/typescript6'],['typescript','6.0.3','@typescript/old'],['playwright','1.62.1','playwright'],['playwright-core','1.62.1','playwright-core']
+    ['@typescript/typescript6','6.0.2','@typescript/typescript6'],['typescript','6.0.3','@typescript/old'],['playwright','1.66.0','playwright'],['playwright-core','1.66.0','playwright-core']
   ].map(([Name,Version,path])=>({Name,Version,FilePath:'app/node_modules/'+path+'/package.json'}))});
   return r;
 }
+
+test('builder coverage requires exact updated Playwright and core versions, rejecting stale identities',()=>{
+  assert.equal(assessTrivy(builder(),'builder').blocked,false);
+  for(const name of ['playwright','playwright-core']){
+    const report=builder();report.Results[1].Packages.find(p=>p.Name===name).Version='1.62.1';
+    assert.throws(()=>assessTrivy(report,'builder'),/Missing builder dependency coverage/);
+  }
+});
 
 const exceptionPolicy=JSON.parse(await readFile(new URL('../scripts/ci-builder-exceptions.json',import.meta.url),'utf8'));
 function reviewedBuilder() {
