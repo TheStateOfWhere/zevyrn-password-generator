@@ -1,0 +1,87 @@
+name: Runtime security maintenance proposals
+on:
+  workflow_run:
+    workflows: [Quality and security]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: zevyrn-runtime-maintenance
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: ${{ github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id && github.repository == 'TheStateOfWhere/zevyrn-password-generator' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      artifact_id: ${{ steps.packet.outputs.artifact-id }}
+      artifact_digest: sha256:${{ steps.packet.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Standard upstream inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends skopeo
+      - name: Authenticate monitoring and prepare read-only proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/maintenance-anonymous"
+          mkdir -p "$DOCKER_CONFIG" proposal
+          printf '{}\n' > "$DOCKER_CONFIG/config.json"
+          printf '{"auths":{}}\n' > "$DOCKER_CONFIG/auth.json"
+          node scripts/security-maintenance.mjs prepare proposal/plan.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: packet
+        with:
+          name: maintenance-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: proposal/plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    needs: plan
+    # INACTIVE: separate owner review and repository PR-token authorization required.
+    # No dispatch input, repository variable or artifact can enable this literal gate.
+    if: ${{ false && needs.plan.result == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.id == github.event.repository.id && github.repository == 'TheStateOfWhere/zevyrn-password-generator' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+      - name: Locked parser tooling without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticate same-run plan and write only maintenance proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINTENANCE_WRITES_ENABLED: 'true'
+          PLAN_ARTIFACT_ID: ${{ needs.plan.outputs.artifact_id }}
+          PLAN_ARTIFACT_DIGEST: ${{ needs.plan.outputs.artifact_digest }}
+        run: node scripts/security-maintenance.mjs publish "$RUNNER_TEMP/maintenance-plan-authenticated"

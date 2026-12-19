@@ -113,11 +113,15 @@ export function planSynchronization(files,baseline){
     next[file]=text.slice(0,start)+transform(text.slice(start,end))+text.slice(end);
   }
   const workflow='.github/workflows/quality-security.yml';
-  const platform=one(next[workflow],/digest == "sha256:[a-f0-9]{64}"/g)[0];
-  next[workflow]=next[workflow].replace(platform,'digest == "'+runtime.platformDigest+'"');
-  const loop=one(next[workflow],/for spec in ([^;]+); do/g),entries=loop[1].split(' '),floors={...runtime.upgradeFloors,...runtime.baseFloors};
-  same(entries.map(e=>e.split('=')[0]).sort(),Object.keys(floors).sort(),'HOSTED_PACKAGE_COVERAGE_INVALID');
-  next[workflow]=next[workflow].replace(loop[0],'for spec in '+entries.map(e=>e.split('=')[0]+'='+floors[e.split('=')[0]]).join(' ')+'; do');
+  const livePlatform=next[workflow].includes('node scripts/sync-dependencies.mjs runtime-platform'),liveFloors=next[workflow].includes('node scripts/sync-dependencies.mjs runtime-floors');
+  assert(livePlatform===liveFloors,'HOSTED_METADATA_READER_INVALID');
+  if(!livePlatform){ // Original SM-02 snapshots remain a valid historical migration input.
+    const platform=one(next[workflow],/digest == "sha256:[a-f0-9]{64}"/g)[0];
+    next[workflow]=next[workflow].replace(platform,'digest == "'+runtime.platformDigest+'"');
+    const loop=one(next[workflow],/for spec in ([^;]+); do/g),entries=loop[1].split(' '),floors={...runtime.upgradeFloors,...runtime.baseFloors};
+    same(entries.map(e=>e.split('=')[0]).sort(),Object.keys(floors).sort(),'HOSTED_PACKAGE_COVERAGE_INVALID');
+    next[workflow]=next[workflow].replace(loop[0],'for spec in '+entries.map(e=>e.split('=')[0]+'='+floors[e.split('=')[0]]).join(' ')+'; do');
+  }
   const envPattern=/^ENV (?:.*\\\n)*.*$/gm;
   const env=one(files.Dockerfile.split('FROM scratch AS runtime')[1],envPattern)[0];
   let changedEnv=env;for(const [i,old] of approved.environment.entries())changedEnv=replaceValue(changedEnv,old,runtime.environment[i]);
@@ -147,6 +151,6 @@ export function synchronize(root,mode){
   return {status:paths.length?(mode==='check'?'inconsistent':'updated'):'no-op',files:paths,compatibilityValidationRequired};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  try{assert.equal(process.argv.length,3,'USAGE_CHECK_OR_WRITE');const result=synchronize(fileURLToPath(new URL('../',import.meta.url)),process.argv[2]);console.log(JSON.stringify(result));if(result.status==='inconsistent')process.exitCode=1;}
+  try{assert.equal(process.argv.length,3,'USAGE_CHECK_OR_WRITE');const mode=process.argv[2];if(['runtime-platform','runtime-floors'].includes(mode)){const value=JSON.parse(readFileSync(new URL('./dependency-metadata.json',import.meta.url),'utf8'));validateRuntime(value,value);console.log(mode==='runtime-platform'?value.platformDigest:Object.entries({...value.baseFloors,...value.upgradeFloors}).map(([name,floor])=>name+'='+floor).join(' '));}else{const result=synchronize(fileURLToPath(new URL('../',import.meta.url)),mode);console.log(JSON.stringify(result));if(result.status==='inconsistent')process.exitCode=1;}}
   catch(error){const first=error.message?.split('\n')[0];const code=error instanceof assert.AssertionError&&/^[A-Z_]+$/.test(first)?first:'METADATA_INVALID';console.error(JSON.stringify({error:code,action:'Review metadata and the npm lock; compiler changes require explicit qualification. Inspect the working diff before retrying.'}));process.exitCode=1;}
 }

@@ -898,11 +898,11 @@ test('candidate quality validation checks pinned base, patched packages and hard
   assert(Object.hasOwn(quality.on,'pull_request'));assert.deepEqual(quality.permissions,{contents:'read'});
   const steps=quality.jobs['quality-image'].steps,base=steps.find(s=>s.id==='base'),health=steps.find(s=>s.id==='hardening');
   assert.match(base.run,/imagetools inspect/);assert.match(base.run,/\.digest == \$digest/);
-  assert.match(base.run,/e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90/);
+  assert(base.run.includes('node scripts/sync-dependencies.mjs runtime-platform'));assert(base.run.includes('--arg platform "$platform_digest"'));
   assert.match(health.run,/release-integrity\.mjs container/);assert.match(health.run,/State.Health.Status/);
   assert.match(health.run,/stat -c %u:%g/);assert.match(health.run,/! test -w \/usr\/share\/nginx\/html/);
   assert.match(health.run,/touch \/tmp\/zevyrn-write-probe/);
-  for(const floor of ['nginx=1.30.9-r1','libxml2=2.13.9-r3','libxpm=3.5.20-r0','zlib=1.4-r0','libexpat=2.10.0-r0'])assert(health.run.includes(floor));
+  assert(health.run.includes('node scripts/sync-dependencies.mjs runtime-floors'));assert(health.run.includes('for spec in $floor_specs; do'));
   assert(steps.findIndex(s=>s.name==='Actionable sanitized security summary')>steps.indexOf(health));
   for(const job of Object.values(quality.jobs)) {
     assert(!job.environment);assert(!JSON.stringify(job).includes('secrets.'));

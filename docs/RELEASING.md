@@ -1,11 +1,80 @@
 # Validation and release process
 
-The two maintained workflow files are `.github/workflows/quality-security.yml`
+The primary validation/release workflows are `.github/workflows/quality-security.yml`
 and `.github/workflows/release.yml`. Quality covers PR/main validation, weekly
 source validation and daily monitoring of the independently pinned published
 image. Release covers tag-driven qualification/publication and explicit manual
 verification or recovery. Their triggers, jobs, permissions and approval gates
-are unchanged by historical endpoint retirement.
+are unchanged by historical endpoint retirement. The event-only
+`.github/workflows/security-maintenance.yml` adds a read-only maintenance planner
+and a separate, currently disabled PR writer; it is not a release entry point.
+
+## Automated runtime maintenance proposals — inactive writer
+
+SM-03 reuses daily published-image monitoring and the SM-02 metadata utility.
+After a completed scheduled quality run, the follow-up checks that the run is
+from this repository's main branch and approved quality workflow. It authenticates
+the exact retained monitoring artifact ID/digest and native ZIP layout; validates
+source/tree/run/attempt, published image identity, fresh scanner/database evidence
+and actual job/step outcomes; and processes only structured runtime findings.
+Weekly runs without a monitoring artifact are ignored. PR/fork runs cannot enter.
+Descriptions, advisory prose and artifact contents are never executed.
+
+The planner checks out current main, requires successful main source CI and
+rejects a main revision change. The monitor source must be its ancestor, and its
+published target must still match the reviewed monitoring pin. Only a fresh
+VULNERABILITY_POLICY outcome can propose dependency changes; scanner, secret,
+infrastructure or malformed evidence does not become a dependency PR.
+
+Standard Skopeo/Docker inspection resolves only official Nginx on the reviewed
+minor track. It verifies the immutable index/amd64 manifest/config through raw
+digest checks and Docker pulls. Restricted, read-only containers query the stock
+Alpine release/repositories, installed packages and `apk policy`; APK's existing
+keys authenticate repository indexes. Only the same Alpine branch, existing
+package set and existing official main/community repositories are eligible.
+Available compatible fixes raise necessary floors and use SM-02 for exact
+candidate metadata/tests. All blocking findings must have suitable fixes.
+Unsupported versions, track/distribution changes, unavailable fixes and an open
+Dependabot Nginx proposal require owner review in issue #37.
+
+The existing quality job runs a **read-only upstream probe** of the reviewed
+pinned base and signed package availability in ordinary CI. It does not require
+an unrelated future upstream track/distribution change to be accepted.
+It neither edits dependencies nor opens a PR, and is distinct from live writer
+activation. Hosted checks read platform/floors directly from the reviewed SM-02
+record, preserving exact digests and Alpine version comparison. Generated
+maintenance candidates cannot edit `.github/` or require workflow-write tokens.
+
+The separate writer is **hard-disabled by a literal `false` job condition**.
+No dispatch input, artifact or repository variable enables it. After separately
+authorized activation it would reauthenticate its same-run plan and current main,
+recheck original monitor age and database freshness after queueing, recompute an
+allowlisted candidate/hash inventory, reserve the attempt in one bot
+comment on issue #37, and use standard GitHub Git/PR APIs. It never runs candidate
+code. One concurrency lane and branch `automation/runtime-security-maintenance`
+prevent competing writers. Updates are fast-forward only; human branch changes
+stop automation. Identical findings/upstream/relevant-source fingerprints do not
+create repeat PRs or retry failed attempts. New fix/advisory/source inputs are
+reconsidered; polling for changed upstream availability continues. An owner can
+authorize a retry by removing the bot state comment after investigating failure.
+No suitable fix updates the same tracking comment, not one issue per occurrence.
+
+Activation is currently blocked: repository `can_approve_pull_request_reviews`
+is false. The owner must separately authorize the GitHub setting allowing Actions
+to create/approve PRs, or a separately approved narrowly scoped GitHub App.
+Neither has been changed/provisioned. The implementation requests only
+contents/actions/issues/PR access as appropriate; no packages write, admin,
+publication environment or new secrets. It never approves reviews or merges.
+With GITHUB_TOKEN, generated PR workflows enter GitHub's normal approval-required
+state: an owner must approve those workflows, then all existing required checks
+run. Fully unattended PR CI would need a separately approved GitHub App; no broad
+PAT or permission/protection override is proposed. See
+[GitHub token event behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+Version assignment, normal protected merge, release qualification and owner
+publication approval remain separate. SM-03 never tags, publishes images, merges
+PRs, changes policy/protections or performs a deployment. SM-04 onward is not
+implemented by this change.
 
 ## Deterministic dependency metadata updates
 
