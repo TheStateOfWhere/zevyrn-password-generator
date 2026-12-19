@@ -170,7 +170,7 @@ test('Dependabot keeps three weekly ecosystems, prompt security updates and sepa
     'actions-maintenance':{'applies-to':'version-updates',patterns:['*'],'update-types':['minor','patch']}
   });
   const workflows=(await readdir(new URL('../.github/workflows/',import.meta.url))).filter(file=>/\.ya?ml$/.test(file)).map(file=>'.github/workflows/'+file);
-  assert.deepEqual(workflows.sort(),['.github/workflows/quality-security.yml','.github/workflows/release.yml']);
+  assert.deepEqual(workflows.sort(),['.github/workflows/quality-security.yml','.github/workflows/release.yml','.github/workflows/security-maintenance.yml']);
   const uses=async path=>{
     const workflow=yaml.parse(await read(path));
     return Object.values(workflow.jobs).flatMap(job=>job.steps.flatMap(step=>step.uses?[step.uses]:[]));
@@ -218,7 +218,7 @@ test('retired release entry points are absent and active manual recovery contrac
   const retired=['qualify-maintenance-image.yml','publish-maintenance-image.yml','publish-qualified-image.yml','ghcr-readonly-diagnostic.yml'];
   for(const file of retired)assert(!existsSync('.github/workflows/'+file),file+' must remain retired');
   const files=(await readdir(new URL('../.github/workflows/',import.meta.url))).filter(f=>/\.ya?ml$/.test(f)).sort();
-  assert.deepEqual(files,['quality-security.yml','release.yml']);
+  assert.deepEqual(files,['quality-security.yml','release.yml','security-maintenance.yml']);
   for(const file of files){const text=await read('.github/workflows/'+file);for(const target of retired)assert(!text.includes(target),'Active workflow references '+target);}
   const guide=await read('docs/RELEASING.md'),security=await read('SECURITY.md');
   const [active,restoration]=guide.split('### Superseded maintenance workflow retirement');
@@ -244,8 +244,9 @@ async function assertHistoricalToolingRetired(root) {
     assert(!existsSync(join(root,path)),'Retired historical tooling remains: '+path);
   const pkg=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
   const scripts=(await readdir(join(root,'scripts'))).filter(name=>name.endsWith('.mjs')).map(name=>'scripts/'+name);
+  const followups=(await readdir(join(root,'.github/workflows'))).filter(name=>/\.ya?ml$/.test(name)&&!['quality-security.yml','release.yml'].includes(name)).map(name=>'.github/workflows/'+name);
   const active=[['package scripts',JSON.stringify(pkg.scripts)],...await Promise.all([
-    '.github/workflows/quality-security.yml','.github/workflows/release.yml','Dockerfile',...scripts
+    '.github/workflows/quality-security.yml','.github/workflows/release.yml',...followups,'Dockerfile',...scripts
   ].map(async path=>[path,await readFile(join(root,path),'utf8')]))];
   for(const [path,text] of active)
     assert(!/release-controller|prepare-qualified-source|test_qualified_source_preparation/.test(text),'Active '+path+' references retired historical tooling');
@@ -590,8 +591,11 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
 test('hosted package checks retain Alpine-aware minimum comparison for every targeted package', sourceCheckoutOnly, async () => {
   const workflow = await read('.github/workflows/quality-security.yml');
   const floors = [["libexpat","2.10.0-r0"],["zlib","1.4-r0"],["libx11","1.8.14-r0"],["brotli-libs","1.2.1-r0"],["curl","8.23.0-r0"],["libcurl","8.23.0-r0"],["libxslt","1.1.43-r4"],["musl-utils","1.2.6-r3"],["libxml2","2.13.9-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r35"],["busybox-binsh","1.37.0-r35"],["ssl_client","1.37.0-r35"]];
-  const verify = text => {
-    const loop = text.match(/for spec in ([^;]+); do/)[1].split(/\s+/);
+  const result=spawnSync(process.execPath,['scripts/sync-dependencies.mjs','runtime-floors'],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
+  const actual=result.stdout.trim().split(/\s+/);
+  const verify = (text,loop=actual) => {
+    assert(text.includes('floor_specs="$(node scripts/sync-dependencies.mjs runtime-floors)"'));
+    assert(text.includes('for spec in $floor_specs; do'));
     const inventory = text.split('apk info -v ')[1]?.split(' > ')[0].split(/\s+/);
     for (const [name, minimum] of floors) assert(loop.includes(name+'='+minimum), name+' hosted floor');
     for (const [name] of floors.slice(9)) assert(inventory.includes(name), name+' actual inventory');
@@ -600,8 +604,9 @@ test('hosted package checks retain Alpine-aware minimum comparison for every tar
   };
   verify(workflow);
   for (const [name, minimum] of floors) {
-    for (const replacement of ['',name,name+'=0.0.0-r0']) assert.throws(() => verify(workflow.replace(name+'='+minimum,replacement)), name);
+    for (const replacement of ['',name,name+'=0.0.0-r0']) assert.throws(() => verify(workflow,actual.map(v=>v===name+'='+minimum?replacement:v)), name);
   }
+  assert.throws(()=>verify(workflow.replace('runtime-floors','unreviewed-floors')));
   for (const [name] of floors.slice(9)) assert.throws(() => verify(workflow.replace(' '+name+' ', ' ')), name+' missing inventory');
 });
 

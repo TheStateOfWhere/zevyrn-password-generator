@@ -146,7 +146,8 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' > artifacts/security/nginx-base-manifest.json
           jq --exit-status --arg digest "$digest" '.digest == $digest and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)' artifacts/security/nginx-base-manifest.json
-          jq --exit-status '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest == "sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90"' artifacts/security/nginx-base-manifest.json
+          platform_digest="$(node scripts/sync-dependencies.mjs runtime-platform)"
+          jq --exit-status --arg platform "$platform_digest" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest == $platform' artifacts/security/nginx-base-manifest.json
       - name: Build builder and retained runtime OCI with shared BuildKit cache
         id: images
         shell: bash
@@ -184,6 +185,15 @@ jobs:
           docker image inspect --format 'registry-digests={{json .RepoDigests}}' zevyrn-ci-builder zevyrn-ci-runtime >> artifacts/security/image-identities.txt
           grep '^FROM ' Dockerfile >> artifacts/security/image-identities.txt
           docker save -o "$RUNNER_TEMP/builder.tar" zevyrn-ci-builder
+      - name: Verify maintenance upstream resolver without repository writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/maintenance-probe-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          printf '{}\n' > "$DOCKER_CONFIG/config.json"
+          printf '{"auths":{}}\n' > "$DOCKER_CONFIG/auth.json"
+          node scripts/security-maintenance.mjs probe "$RUNNER_TEMP/maintenance-upstream.json"
       - name: Retain exact main builder OCI without rebuilding
         if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         shell: bash
@@ -265,7 +275,8 @@ jobs:
           docker exec "$container" nginx -t
           docker exec "$container" sh -ec 'test "$(id -u)" = 10001; test "$(stat -c %u:%g /usr/share/nginx/html/index.html)" = 10001:10001; test -r /usr/share/nginx/html/index.html; test -r /etc/nginx/nginx.conf; test -x /usr/share/nginx/html; ! test -w /etc/nginx/nginx.conf; ! test -w /usr/share/nginx/html; touch /tmp/zevyrn-write-probe; nginx -v; ! command -v node; ! command -v npm; ! test -d /app/node_modules'
           docker exec "$container" apk info -v nginx libxml2 libxpm zlib libexpat libcrypto3 libssl3 openssl busybox busybox-binsh ssl_client > artifacts/security/runtime-packages.txt
-          for spec in nginx=1.30.9-r1 libxml2=2.13.9-r3 libxpm=3.5.20-r0 zlib=1.4-r0 libexpat=2.10.0-r0 libx11=1.8.14-r0 brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 libxslt=1.1.43-r4 musl-utils=1.2.6-r3 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 openssl=3.5.10-r0 busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35; do
+          floor_specs="$(node scripts/sync-dependencies.mjs runtime-floors)"
+          for spec in $floor_specs; do
             installed="$(jq -r --arg name "${spec%%=*}" '[.components[] | select(.name == $name) | .version] | if length == 1 then .[0] else error("Missing or duplicate runtime package") end' artifacts/security/runtime-sbom.cdx.json)"
             test -n "$installed"
             comparison="$(docker exec "$container" apk version -t "$installed" "${spec#*=}")"

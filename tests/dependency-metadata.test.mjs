@@ -48,7 +48,7 @@ test('runtime patch synchronization updates exact snapshots and retains historic
   assert(plan.Dockerfile.includes("'busybox>="+busybox+"'"));assert(plan.Dockerfile.includes('nginx:'+expected+'-alpine@'));
   assert(plan['scripts/release-integrity.mjs'].includes('NGINX_VERSION='+expected));
   assert(plan['tests/release-config.test.mjs'].includes(expected.replaceAll('.','\\.')+'-alpine@'));
-  assert(plan['.github/workflows/quality-security.yml'].includes('nginx='+expected+'-r1'));
+  assert(!Object.hasOwn(plan,'.github/workflows/quality-security.yml'),'metadata consumers do not require workflow-write authority');
   assert(plan['tests/release-integrity.test.mjs'].includes('NGINX_VERSION=1.30.8'));
   assert(plan['tests/release-integrity.test.mjs'].endsWith(historical));
   assert.deepEqual(planSynchronization({...files,...plan},baseline),{});
