@@ -32,7 +32,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
       - name: Initialize isolated anonymous monitoring
         id: init
         shell: bash
@@ -99,7 +99,7 @@ jobs:
           ref: ${{ env.QUALITY_SOURCE }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           cache: npm
       - name: Verify canonical Git compiler metadata
         run: |
@@ -354,7 +354,7 @@ jobs:
           ref: ${{ env.QUALITY_SOURCE }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
           cache: npm
       - name: Verify canonical Git compiler metadata
         run: |
