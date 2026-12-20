@@ -6,7 +6,7 @@ import {resolve,relative,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const catalogSHA256='9acb5704a07d1b731c44aa9961ffd494ab3d29e08aaf3f010ff5a47cca927094';
+const catalogSHA256='1b4b3736e4d9e801b701b92469728291d655654ddfa139cbe3bc3e8489acc329';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function metadataBytes(path) {
   const file=resolve(root,path),stat=await lstat(file);

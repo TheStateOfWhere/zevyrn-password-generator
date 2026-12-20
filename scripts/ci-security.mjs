@@ -84,7 +84,7 @@ export function validatePublishedScan(summary) {
 const requiredNode=[
   {name:'@typescript/typescript6',version:'6.0.2',path:'app/node_modules/@typescript/typescript6/package.json'},
   {name:'typescript',version:'6.0.3',path:'app/node_modules/@typescript/old/package.json'},
-  ...['playwright','playwright-core'].map(name=>({name,version:'1.62.1',path:'app/node_modules/'+name+'/package.json'}))
+  ...['playwright','playwright-core'].map(name=>({name,version:'1.66.0',path:'app/node_modules/'+name+'/package.json'}))
 ];
 function imagePath(path) {
   if(typeof path!=='string'||!path||/[\\:%\s\x00-\x1f\x7f]/.test(path)) throw Error('Invalid scanner package path');
