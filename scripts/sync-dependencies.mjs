@@ -28,9 +28,10 @@ export function runtimeMetadata(files){
 }
 function validateRuntime(value,approved){
   same(Object.keys(value).sort(),['baseFloors','environment','image','platformDigest','upgradeFloors'],'UNSUPPORTED_RUNTIME_METADATA');
-  const pattern=/^nginx:(1\.\d+\.\d+)-alpine@sha256:[a-f0-9]{64}$/;
+  const pattern=/^nginx:(1\.\d+\.\d+)-(alpine(?:-slim)?)@sha256:[a-f0-9]{64}$/;
   const next=value.image.match(pattern),old=approved.image.match(pattern);assert(next&&old,'UNSUPPORTED_RUNTIME_IMAGE');
   assert(stable.test(next[1]),'UNSUPPORTED_RUNTIME_IMAGE');
+  assert.equal(next[2],old[2],'RUNTIME_VARIANT_REVIEW_REQUIRED');
   assert.equal(next[1].split('.').slice(0,2).join('.'),old[1].split('.').slice(0,2).join('.'),'RUNTIME_TRACK_REVIEW_REQUIRED');
   nondecreasing(next[1]+'-r0',old[1]+'-r0');
   assert(/^sha256:[a-f0-9]{64}$/.test(value.platformDigest),'INVALID_PLATFORM_DIGEST');

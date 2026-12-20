@@ -79,14 +79,14 @@ test('compatible available fix creates metadata candidate; absent, resolved and 
   const accepted=clone(f);accepted.record.classification='ACCEPTED';assert.equal(planFor(accepted).reason,'NO_BLOCKING_FINDINGS');
 });
 test('historical v1.2.5 BusyBox/Nginx scenario resolves six HIGH plus supporting synthetic findings',()=>{
-  const f=fixture(),m=current();m.image=m.image.replace('1.30.9','1.30.8');m.environment=m.environment.map(e=>e.replace('NGINX_VERSION=1.30.9','NGINX_VERSION=1.30.8'));m.baseFloors.nginx='1.30.8-r1';
+  const f=fixture(),m={"image":"nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce","platformDigest":"sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90","environment":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","NGINX_VERSION=1.30.9","PKG_RELEASE=1","DYNPKG_RELEASE=1","NJS_VERSION=1.0.2","NJS_RELEASE=1","ACME_VERSION=0.4.2"],"upgradeFloors":{"libexpat":"2.10.0-r0","zlib":"1.4-r0","libx11":"1.8.14-r0","brotli-libs":"1.2.1-r0","curl":"8.23.0-r0","libcurl":"8.23.0-r0","libxslt":"1.1.43-r4","musl-utils":"1.2.6-r3","libxml2":"2.13.9-r3","libcrypto3":"3.5.10-r0","libssl3":"3.5.10-r0","openssl":"3.5.10-r0","busybox":"1.37.0-r35","busybox-binsh":"1.37.0-r35","ssl_client":"1.37.0-r35"},"baseFloors":{"nginx":"1.30.9-r1","libxpm":"3.5.20-r0"}};m.image=m.image.replace('1.30.9','1.30.8');m.environment=m.environment.map(e=>e.replace('NGINX_VERSION=1.30.9','NGINX_VERSION=1.30.8'));m.baseFloors.nginx='1.30.8-r1';
   for(const name of ['busybox','busybox-binsh','ssl_client'])m.upgradeFloors[name]='1.37.0-r32';
   f.record.target.version='1.2.5';const findings=[];
   for(const name of ['busybox','busybox-binsh','ssl_client'])for(const [id,fixed] of [['CVE-2026-124747','1.37.0-r35'],['CVE-2026-38754','1.37.0-r33']])findings.push({id,severity:'HIGH',package:name,installed:'1.37.0-r32',fixed});
   for(let i=0;i<6;i++)findings.push({id:'CVE-2099-'+(12000+i),severity:'MEDIUM',package:'nginx',installed:'1.30.8-r1',fixed:'1.30.9-r0'});
   for(let i=0;i<9;i++)findings.push({id:'CVE-2099-'+(13000+i),severity:'LOW',package:'busybox',installed:'1.37.0-r32',fixed:'1.37.0-r35'});
   f.record.scan.results[0].vulnerabilities=findings;f.record.scan.blockingVulnerabilities=6;
-  const u=upstream();for(const n of ['busybox','busybox-binsh','ssl_client'])u.available[n]='1.37.0-r35';
+  const u=upstream(m);u.environment=u.environment.map(e=>e.replace('NGINX_VERSION=1.30.8','NGINX_VERSION=1.30.9'));u.installed.nginx='1.30.9-r1';u.available.nginx='1.30.9-r1';for(const n of ['busybox','busybox-binsh','ssl_client'])u.available[n]='1.37.0-r35';
   const p=planFor(f,m,u);assert.equal(findings.length,21);assert.equal(p.action,'candidate');assert(p.metadata.image.includes('nginx:1.30.9-alpine@'));
   for(const n of ['busybox','busybox-binsh','ssl_client'])assert.equal(p.metadata.upgradeFloors[n],'1.37.0-r35');
 });
@@ -167,4 +167,9 @@ test('activated writer stays scheduled-main only with exact permissions and no a
   const source=read('scripts/security-maintenance.mjs');assert(!source.includes('shell:true'));assert(source.includes('force:false'));assert(!source.includes('apiKey'));
   assert(!/gh\s+pr\s+(?:review|merge)|enablePullRequestAutoMerge|\/reviews|\/merge[\x27\x22`/]/.test(source));
   for(const file of ['.github/workflows/quality-security.yml','.github/workflows/release.yml','.github/workflows/security-maintenance.yml'])assert(!/gh\s+pr\s+(?:review|merge)|enablePullRequestAutoMerge|\/reviews|\/merge[\x27\x22`/]/.test(read(file)));
+});
+
+test('runtime maintenance proposals retain the reviewed slim variant',()=>{
+  const p=planFor();assert.equal(p.action,'candidate');assert.match(p.metadata.image,/-alpine-slim@sha256:/);
+  const m=current();m.image=m.image.replace('-alpine-slim@','-alpine@');const f=fixture();assert.equal(planFor(f,m,upstream(m)).metadata.image.includes('-alpine@'),true);
 });

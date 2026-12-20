@@ -45,9 +45,9 @@ test('runtime patch synchronization updates exact snapshots and retains historic
   const parts=oldVersion.split('.').map(Number);parts[2]=parts[2]*10||10;const expected=parts.join('.'),busybox=original.upgradeFloors.busybox.replace(/r(\d+)$/,(_,n)=>'r'+(+n*10||10));
   update(files,'scripts/dependency-metadata.json',m=>{m.image=m.image.replace(oldVersion,expected);m.environment=m.environment.map(e=>e.replace('NGINX_VERSION='+oldVersion,'NGINX_VERSION='+expected));m.baseFloors.nginx=m.baseFloors.nginx.replace(oldVersion,expected);m.upgradeFloors.busybox=busybox;m.platformDigest='sha256:'+'a'.repeat(64);});
   const plan=planSynchronization(files,baseline);
-  assert(plan.Dockerfile.includes("'busybox>="+busybox+"'"));assert(plan.Dockerfile.includes('nginx:'+expected+'-alpine@'));
+  assert(plan.Dockerfile.includes("'busybox>="+busybox+"'"));assert(plan.Dockerfile.includes('nginx:'+expected+'-alpine-slim@'));
   assert(plan['scripts/release-integrity.mjs'].includes('NGINX_VERSION='+expected));
-  assert(plan['tests/release-config.test.mjs'].includes(expected.replaceAll('.','\\.')+'-alpine@'));
+  assert(plan['tests/release-config.test.mjs'].includes(expected.replaceAll('.','\\.')+'-alpine-slim@'));
   assert(!Object.hasOwn(plan,'.github/workflows/quality-security.yml'),'metadata consumers do not require workflow-write authority');
   assert(plan['tests/release-integrity.test.mjs'].includes('NGINX_VERSION=1.30.8'));
   assert(plan['tests/release-integrity.test.mjs'].endsWith(historical));
@@ -96,4 +96,12 @@ test('actual filesystem check/write path detects drift, is idempotent and never 
 test('CLI rejects unsupported arguments without leaking them or changing metadata',sourceOnly,()=>{
   const secret='sensitive-argument-not-to-be-printed';const result=spawnSync(process.execPath,[fileURLToPath(new URL('../scripts/sync-dependencies.mjs',import.meta.url)),'write',secret],{encoding:'utf8'});
   assert.equal(result.status,1);assert(!result.stderr.includes(secret));assert.equal(JSON.parse(result.stderr).error,'USAGE_CHECK_OR_WRITE');
+});
+
+test('routine metadata updates cannot switch full/slim variants or remove installed-profile floors',sourceOnly,()=>{
+  const baseline=fixture(),files={...baseline};
+  update(files,'scripts/dependency-metadata.json',m=>m.image=m.image.replace('-alpine-slim@','-alpine@'));
+  assert.throws(()=>planSynchronization(files,baseline),/RUNTIME_VARIANT_REVIEW_REQUIRED/);
+  const drop={...baseline};update(drop,'scripts/dependency-metadata.json',m=>delete m.upgradeFloors.ssl_client);
+  assert.throws(()=>planSynchronization(drop,baseline),/PACKAGE_SET_REVIEW_REQUIRED/);
 });

@@ -494,10 +494,10 @@ test('builder verifies frozen artifact bytes and identity before npm installatio
 
 test('runtime port reset uses the complete patched pinned filesystem without ownership overrides', async () => {
   const dockerfile = await read('Dockerfile');
-  assert.match(dockerfile, /^FROM nginx:1\.30\.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime-rootfs$/m);
+  assert.match(dockerfile, /^FROM nginx:1\.30\.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS runtime-rootfs$/m);
   const [before, final] = dockerfile.split(/^FROM scratch AS runtime$/m);
   assert.ok(final, 'a fresh final configuration must not inherit the base ExposedPorts');
-  assert.match(before, /RUN apk add --no-cache --upgrade \\\n\s+'libexpat>=2\.10\.0-r0' 'zlib>=1\.4-r0'/);
+  assert.match(before, /RUN apk add --no-cache --upgrade \\\n\s+'zlib>=1\.4-r0' 'musl-utils>=1\.2\.6-r3'/);
   assert.match(before, /COPY nginx\.conf \/etc\/nginx\/nginx\.conf/);
   assert.match(before, /COPY --from=build --chown=10001:10001 \/app\/dist \/usr\/share\/nginx\/html/);
   assert.deepEqual(final.match(/^COPY .+$/gm), ['COPY --from=runtime-rootfs / /']);
@@ -507,16 +507,7 @@ test('runtime port reset uses the complete patched pinned filesystem without own
 
 test('runtime HIGH fixes retain minimum security versions without removing dependencies or expanding APK upgrades', async () => {
   const dockerfile = await read('Dockerfile');
-  const expected = [
-    'RUN apk add --no-cache --upgrade \\',
-    "    'libexpat>=2.10.0-r0' 'zlib>=1.4-r0' \\",
-    "    'libx11>=1.8.14-r0' 'brotli-libs>=1.2.1-r0' \\",
-    "    'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' \\",
-    "    'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' \\",
-    "    'libxml2>=2.13.9-r3' \\",
-    "    'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \\",
-    "    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'",
-  ].join('\n');
+  const expected = "RUN apk add --no-cache --upgrade \\\n    'zlib>=1.4-r0' 'musl-utils>=1.2.6-r3' \\\n    'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \\\n    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'";
   const verify = text => {
     const stage = text.split(/^FROM nginx:[^\n]+ AS runtime-rootfs$/m)[1]?.split(/^FROM scratch AS runtime$/m)[0];
     assert.ok(stage, 'the existing pinned runtime stages must remain');
@@ -526,15 +517,8 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
   verify(dockerfile);
   for (const changed of [
     ...[
-      ['libexpat','2.10.0-r0','2.9.0-r0'],
       ['zlib','1.4-r0','1.3.2-r1'],
-      ['libx11','1.8.14-r0','1.8.13-r0'],
-      ['brotli-libs','1.2.1-r0','1.2.0-r1'],
-      ['curl','8.23.0-r0','8.22.0-r0'],
-      ['libcurl','8.23.0-r0','8.22.0-r0'],
-      ['libxslt','1.1.43-r4','1.1.43-r3'],
       ['musl-utils','1.2.6-r3','1.2.6-r2'],
-      ['libxml2','2.13.9-r3','2.13.9-r2'],
       ["libcrypto3","3.5.10-r0","3.5.9-r2"],
       ["libssl3","3.5.10-r0","3.5.9-r2"],
       ["openssl","3.5.10-r0","3.5.9-r2"],
@@ -545,7 +529,7 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
       const constraint = "'"+name+'>='+minimum+"'";
       return ['',name,"'"+name+'>='+older+"'"].map(replacement => dockerfile.replace(constraint,replacement));
     }),
-    dockerfile.replace("'libx11>=1.8.14-r0'", "'libx11>=1.8.14-r0' libxpm"),
+    dockerfile.replace("'zlib>=1.4-r0'", "'zlib>=1.4-r0' libxpm"),
     dockerfile.replace(expected, expected+'\nRUN apk upgrade'),
     dockerfile.replace(expected, expected+'\nRUN apk del libx11'),
     dockerfile.replace('--no-cache --upgrade', '--no-cache --upgrade --allow-untrusted'),
@@ -556,15 +540,15 @@ test('runtime HIGH fixes retain minimum security versions without removing depen
 
 test('hosted package checks retain Alpine-aware minimum comparison for every targeted package', sourceCheckoutOnly, async () => {
   const workflow = await read('.github/workflows/quality-security.yml');
-  const floors = [["libexpat","2.10.0-r0"],["zlib","1.4-r0"],["libx11","1.8.14-r0"],["brotli-libs","1.2.1-r0"],["curl","8.23.0-r0"],["libcurl","8.23.0-r0"],["libxslt","1.1.43-r4"],["musl-utils","1.2.6-r3"],["libxml2","2.13.9-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r35"],["busybox-binsh","1.37.0-r35"],["ssl_client","1.37.0-r35"]];
+  const floors = [["zlib","1.4-r0"],["musl-utils","1.2.6-r3"],["libcrypto3","3.5.10-r0"],["libssl3","3.5.10-r0"],["openssl","3.5.10-r0"],["busybox","1.37.0-r35"],["busybox-binsh","1.37.0-r35"],["ssl_client","1.37.0-r35"]];
   const result=spawnSync(process.execPath,['scripts/sync-dependencies.mjs','runtime-floors'],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
   const actual=result.stdout.trim().split(/\s+/);
   const verify = (text,loop=actual) => {
     assert(text.includes('floor_specs="$(node scripts/sync-dependencies.mjs runtime-floors)"'));
     assert(text.includes('for spec in $floor_specs; do'));
-    const inventory = text.split('apk info -v ')[1]?.split(' > ')[0].split(/\s+/);
+    assert(text.includes('apk info -v > artifacts/security/runtime-packages.txt'));
     for (const [name, minimum] of floors) assert(loop.includes(name+'='+minimum), name+' hosted floor');
-    for (const [name] of floors.slice(9)) assert(inventory.includes(name), name+' actual inventory');
+
     assert(text.includes('apk version -t "$installed" "${spec#*=}"'));
     assert(text.includes("[[ \"$comparison\" == '=' || \"$comparison\" == '>' ]]"));
   };
@@ -573,7 +557,7 @@ test('hosted package checks retain Alpine-aware minimum comparison for every tar
     for (const replacement of ['',name,name+'=0.0.0-r0']) assert.throws(() => verify(workflow,actual.map(v=>v===name+'='+minimum?replacement:v)), name);
   }
   assert.throws(()=>verify(workflow.replace('runtime-floors','unreviewed-floors')));
-  for (const [name] of floors.slice(9)) assert.throws(() => verify(workflow.replace(' '+name+' ', ' ')), name+' missing inventory');
+  assert.throws(()=>verify(workflow.replace('apk info -v >','apk info -v nginx >')),'Complete package inventory required');
 });
 
 test('fresh runtime configuration preserves pinned base environment and graceful stop semantics', async () => {
@@ -583,7 +567,6 @@ test('fresh runtime configuration preserves pinned base environment and graceful
   assert.deepEqual(env, [
     'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
     'NGINX_VERSION=1.30.9', 'PKG_RELEASE=1', 'DYNPKG_RELEASE=1',
-    'NJS_VERSION=1.0.2', 'NJS_RELEASE=1', 'ACME_VERSION=0.4.2',
   ]);
   assert.match(final, /^WORKDIR \/$/m);
   assert.match(final, /^STOPSIGNAL SIGQUIT$/m);

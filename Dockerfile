@@ -21,16 +21,11 @@ COPY compose.zevyrn.yaml compose.zevyrn.traefik.yaml compose.zevyrn.caddy.yaml z
 COPY examples ./examples
 RUN npm test
 
-FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS runtime-rootfs
-# Upgrade only existing Alpine 3.24 runtime packages requiring newer fixes.
-# Minimum security versions allow newer fixes without changing Alpine branches.
-# Patch libx11 inherited through Nginx's retained image-filter dependencies.
+FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS runtime-rootfs
+# Keep fixes for the actual Alpine 3.24 slim inventory. Retain OpenSSL tooling
+# and BusyBox HTTPS support; do not reintroduce unused full-image modules.
 RUN apk add --no-cache --upgrade \
-    'libexpat>=2.10.0-r0' 'zlib>=1.4-r0' \
-    'libx11>=1.8.14-r0' 'brotli-libs>=1.2.1-r0' \
-    'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' \
-    'libxslt>=1.1.43-r4' 'musl-utils>=1.2.6-r3' \
-    'libxml2>=2.13.9-r3' \
+    'zlib>=1.4-r0' 'musl-utils>=1.2.6-r3' \
     'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' \
     'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 COPY nginx.conf /etc/nginx/nginx.conf
@@ -42,8 +37,7 @@ FROM scratch AS runtime
 COPY --from=runtime-rootfs / /
 # Preserve the pinned base's environment, working directory and shutdown signal.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    NGINX_VERSION=1.30.9 PKG_RELEASE=1 DYNPKG_RELEASE=1 \
-    NJS_VERSION=1.0.2 NJS_RELEASE=1 ACME_VERSION=0.4.2
+    NGINX_VERSION=1.30.9 PKG_RELEASE=1 DYNPKG_RELEASE=1
 WORKDIR /
 STOPSIGNAL SIGQUIT
 LABEL maintainer="NGINX Docker Maintainers <docker-maint@nginx.com>" \

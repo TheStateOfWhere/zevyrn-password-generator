@@ -150,7 +150,7 @@ function validateCommonRuntimeConfig(c,sourceCommit,expectedVersion=version) {
   assert(p.Labels['org.opencontainers.image.version']===expectedVersion&&p.Labels['org.opencontainers.image.revision']===sourceCommit&&p.Labels['org.opencontainers.image.source']===sourceURL);
   assert(c.rootfs.type==='layers'&&c.rootfs.diff_ids.length>0);c.rootfs.diff_ids.forEach(sha);
 }
-const currentRuntimeEnvironment=['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'];
+const currentRuntimeEnvironment=['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1'];
 export function validateConfig(c,sourceCommit,expectedVersion=version) {
   imageCheck('candidate','runtime-configuration','hardening-and-source-metadata',()=>validateCommonRuntimeConfig(c,sourceCommit,expectedVersion));
   imageCheck('candidate','runtime-configuration','exact-current-environment',()=>same(c.config.Env,currentRuntimeEnvironment),()=>({expected:publicEnvironmentVersions(currentRuntimeEnvironment),actual:publicEnvironmentVersions(c.config.Env)}));
