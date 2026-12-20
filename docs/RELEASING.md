@@ -894,3 +894,30 @@ and cannot authorize their own policy change. Protected-main requirements and
 publication approval remain unchanged. Freshness stays 24 hours for reused main
 evidence and one hour for promotion database evidence. Earlier release and
 incident records describe the policy in force at that time and remain intact.
+
+## Official Alpine slim runtime profile
+
+The current source uses the official stable Nginx 1.30.9 Alpine slim image,
+pinned by immutable index and linux/amd64 manifest in the existing dependency
+metadata. Its Alpine 3.24 repositories remain the official HTTPS main/community
+repositories. Routine SM-02 synchronization and SM-03 proposals retain the
+reviewed full/slim variant, stable minor track, environment keys and package
+floor inventory; switching profiles requires separate review.
+
+The slim base omits the unused full-image dynamic modules and their libraries.
+Zevyrn uses the same Nginx configuration and static assets. Shell, BusyBox wget,
+OpenSSL tooling and ssl_client are retained. The loopback HTTP health check does
+not need ssl_client, but BusyBox HTTPS can use it; removing it is unnecessary for
+this optimization. Applicable BusyBox, OpenSSL, musl-utils and zlib security
+floors remain enforced against the final SBOM. Package scan coverage requires
+all packages named by the reviewed floors. The existing final-stage port reset,
+nonroot user, read-only filesystem, capabilities, tmpfs, port 8080, CSP and
+SIGQUIT shutdown behavior are preserved. Docker and Compose usage is unchanged.
+
+Compare retained full and slim application OCI images using equivalent
+application assets and pinned builder inputs. Report compressed layer bytes,
+merged regular-file payload, actual APK inventory and existing hosted security,
+health/hardening and browser results. These metrics do not measure Docker host
+disk use. This optimization does not change the application version or publish
+a release. Historical published-image validation keeps its original environment
+and digest-bound identity contracts; current candidate validation remains exact.

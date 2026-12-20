@@ -274,7 +274,7 @@ jobs:
           test "$(docker exec "$container" wget -qO- http://127.0.0.1:8080/healthz)" = ok
           docker exec "$container" nginx -t
           docker exec "$container" sh -ec 'test "$(id -u)" = 10001; test "$(stat -c %u:%g /usr/share/nginx/html/index.html)" = 10001:10001; test -r /usr/share/nginx/html/index.html; test -r /etc/nginx/nginx.conf; test -x /usr/share/nginx/html; ! test -w /etc/nginx/nginx.conf; ! test -w /usr/share/nginx/html; touch /tmp/zevyrn-write-probe; nginx -v; ! command -v node; ! command -v npm; ! test -d /app/node_modules'
-          docker exec "$container" apk info -v nginx libxml2 libxpm zlib libexpat libcrypto3 libssl3 openssl busybox busybox-binsh ssl_client > artifacts/security/runtime-packages.txt
+          docker exec "$container" apk info -v > artifacts/security/runtime-packages.txt
           floor_specs="$(node scripts/sync-dependencies.mjs runtime-floors)"
           for spec in $floor_specs; do
             installed="$(jq -r --arg name "${spec%%=*}" '[.components[] | select(.name == $name) | .version] | if length == 1 then .[0] else error("Missing or duplicate runtime package") end' artifacts/security/runtime-sbom.cdx.json)"

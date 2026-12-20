@@ -90,7 +90,7 @@ test('actual latest registry reader authenticates paginated identity and rejects
 // one missing file in an otherwise intended source checkout.
 const sourceCheckoutOnly={skip:!['.git','.github','compose.ghcr.yaml'].some(name=>existsSync(new URL('../'+name,import.meta.url)))&&'Requires full source checkout; Docker builder omits .git, .github and compose.ghcr.yaml'};
 function monitorFixture(changeConfig=()=>{},expectedVersion='1.2.4') {
-  const c=config(expectedVersion);changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
+  const c=expectedVersion===version?config(expectedVersion):historicalConfig(expectedVersion);changeConfig(c);const configBytes=Buffer.from(JSON.stringify(c));
   const manifest=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:mt,config:{mediaType:ct,digest:'sha256:'+hash(configBytes),size:configBytes.length},layers:[{mediaType:'application/vnd.oci.image.layer.v1.tar+gzip',digest:sha,size:10}]}));
   const index=Buffer.from(JSON.stringify({schemaVersion:2,mediaType:it,manifests:[{mediaType:mt,digest:'sha256:'+hash(manifest),size:manifest.length,platform:{os:'linux',architecture:'amd64'}}]}));
   const target={image:'ghcr.io/thestateofwhere/zevyrn',version:expectedVersion,sourceCommit:source,indexDigest:'sha256:'+hash(index),platform:'linux/amd64',platformDigest:'sha256:'+hash(manifest),configDigest:'sha256:'+hash(configBytes)};
@@ -118,7 +118,7 @@ test('authenticated older latest and current candidate keep separate environment
 test('candidate still rejects each dependency environment change and added or missing environment entries',()=>{
   const current=config();validateConfig(current,source);
   for(const replacement of ['NGINX_VERSION=1.30.8','NJS_VERSION=9.8.7','PKG_RELEASE=2','ACME_VERSION=9.8.7']){
-    const changed=clone(current),key=replacement.split('=')[0];changed.config.Env=changed.config.Env.map(v=>v.startsWith(key+'=')?replacement:v);
+    const changed=clone(current),key=replacement.split('=')[0];changed.config.Env=changed.config.Env.some(v=>v.startsWith(key+'='))?changed.config.Env.map(v=>v.startsWith(key+'=')?replacement:v):[...changed.config.Env,replacement];
     assert.throws(()=>validateConfig(changed,source),e=>diagnosticCode(e)==='OCI_RUNTIME_CONFIG_INVALID'&&imageDiagnostic(e).imageContext==='candidate');
     const f=monitorFixture(c=>{c.config.Env=changed.config.Env;},version);assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,f.target,'candidate'));
   }
@@ -292,7 +292,9 @@ test('retained assets and manifest remain bound before browser qualification and
   writeFileSync(path,JSON.stringify(runtime.files));writeFileSync(join(f.runtime,'index.html'),'application fixture');mkdirSync(join(f.runtime,'unexpected-empty'));await assert.rejects(verifyRetainedAssets(f.root,identity));
 });
 const mt='application/vnd.oci.image.manifest.v1+json',it='application/vnd.oci.image.index.v1+json',ct='application/vnd.oci.image.config.v1+json';
-function config(expectedVersion=version){return {os:'linux',architecture:'amd64',rootfs:{type:'layers',diff_ids:[sha]},config:{User:'10001:10001',WorkingDir:'/',StopSignal:'SIGQUIT',Entrypoint:['nginx'],Cmd:['-g','daemon off;'],ExposedPorts:{'8080/tcp':{}},Healthcheck:{Test:['CMD-SHELL','wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1'],Interval:30000000000,Timeout:3000000000,StartPeriod:10000000000,Retries:3},Env:['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'],Labels:{'org.opencontainers.image.version':expectedVersion,'org.opencontainers.image.revision':source,'org.opencontainers.image.source':'https://github.com/'+repository}}};}
+function config(expectedVersion=version){return {os:'linux',architecture:'amd64',rootfs:{type:'layers',diff_ids:[sha]},config:{User:'10001:10001',WorkingDir:'/',StopSignal:'SIGQUIT',Entrypoint:['nginx'],Cmd:['-g','daemon off;'],ExposedPorts:{'8080/tcp':{}},Healthcheck:{Test:['CMD-SHELL','wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1'],Interval:30000000000,Timeout:3000000000,StartPeriod:10000000000,Retries:3},Env:['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1'],Labels:{'org.opencontainers.image.version':expectedVersion,'org.opencontainers.image.revision':source,'org.opencontainers.image.source':'https://github.com/'+repository}}};}
+// Frozen historical full-image environment; never updated by current metadata sync.
+function historicalConfig(expectedVersion){const c=config(expectedVersion);c.config.Env=['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','NGINX_VERSION=1.30.9','PKG_RELEASE=1','DYNPKG_RELEASE=1','NJS_VERSION=1.0.2','NJS_RELEASE=1','ACME_VERSION=0.4.2'];return c;}
 function graph(change=()=>{},attest=true){
   const members=new Map(),store=(value,mediaType)=>{const bytes=Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value));const digest='sha256:'+hash(bytes);members.set('blobs/sha256/'+digest.slice(7),bytes);return {mediaType,digest,size:bytes.length};};
   const c=config(),s={_type:'https://in-toto.io/Statement/v1',predicateType:'https://slsa.dev/provenance/v1',subject:[],predicate:{}};
@@ -1194,4 +1196,11 @@ test('quality and release accept advisory builder HIGH but still reject independ
   for(const change of [e=>e.health.passed=false,e=>e.browser.suites[0].conclusion='failure',e=>e.scanIdentity.imageConfigScanners=[],e=>e.builder.secrets=1,e=>e.builder.results[0].vulnerabilities[0].severity='CRITICAL',e=>delete e.builder.advisoryHighCount]){
     const bad=clone(f);change(bad.evidence);assert.throws(()=>evidenceCheck(bad));
   }
+});
+
+test('slim candidate rejects the frozen full-image environment while historical publication remains digest-bound',()=>{
+  assert.equal(config().config.Env.length,4);const full=historicalConfig(version);
+  assert(full.config.Env.includes('NJS_VERSION=1.0.2'));assert.throws(()=>validateConfig(full,source));
+  const f=monitorFixture(()=>{},'1.2.5');assert.equal(publishedMetadata(f.index,f.manifest,f.config,f.target).version,'1.2.5');
+  assert.throws(()=>publishedMetadata(f.index,f.manifest,f.config,{...f.target,configDigest:sha}));
 });

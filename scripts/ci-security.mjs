@@ -81,6 +81,10 @@ export function validatePublishedScan(summary) {
   }
   if(os!==1||summary.blockingVulnerabilities!==blocking||summary.blocked!==(blocking>0||summary.secrets>0))throw Error('Invalid monitoring counts');
 }
+// Coverage follows the reviewed installed profile; thresholds are unchanged.
+const runtimeMetadata=JSON.parse(readFileSync(new URL('./dependency-metadata.json',import.meta.url),'utf8'));
+const requiredRuntime=[...new Set([...Object.keys(runtimeMetadata.baseFloors),...Object.keys(runtimeMetadata.upgradeFloors)])];
+if(!['nginx','zlib','busybox'].every(name=>requiredRuntime.includes(name)))throw Error('Invalid runtime package coverage');
 const requiredNode=[
   {name:'@typescript/typescript6',version:'6.0.2',path:'app/node_modules/@typescript/typescript6/package.json'},
   {name:'typescript',version:'6.0.3',path:'app/node_modules/@typescript/old/package.json'},
@@ -237,7 +241,7 @@ export function assessTrivy(report,role,exceptionPolicy={schemaVersion:1,excepti
     return {target:result.Target,type:result.Type,vulnerabilities,secrets:secretFindings};
   });
   if(osTargets!==1) throw Error('Missing OS coverage');
-  if(role==='runtime'&&!['nginx','libexpat','zlib'].every(name=>os.has(name))) throw Error('Missing runtime package coverage');
+  if(role==='runtime'&&!requiredRuntime.every(name=>os.has(name))) throw Error('Missing runtime package coverage');
   if(role==='builder'&&(!requiredNode.every(p=>node.get(p.path)?.Name===p.name&&node.get(p.path)?.Version===p.version))) throw Error('Missing builder dependency coverage');
   const summary={blocked:blockingVulnerabilities>0||secrets>0,blockingVulnerabilities,secrets,results};
   // Legacy counters retain their original catalog-count meaning; they do not

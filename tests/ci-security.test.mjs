@@ -62,7 +62,7 @@ test('toolchain CLI uses only its source file and fails closed on missing, malfo
     await writeFile(join(scripts,'ci-toolchain.json'),JSON.stringify({trivy:{version:'99.0.0',sha256:'a'.repeat(64)}}));
     assert.equal(invoke(cli).stdout.trim(),approvedTrivy.version+' '+approvedTrivy.sha256);
     assert.notEqual(invoke(cli,[join(scripts,'ci-toolchain.json')]).status,0);
-    for(const file of ['ci-security.mjs','verify-compiler.mjs','compiler-integrity.json'])await copyFile(new URL('../scripts/'+file,import.meta.url),join(scripts,file));
+    for(const file of ['ci-security.mjs','verify-compiler.mjs','compiler-integrity.json','dependency-metadata.json'])await copyFile(new URL('../scripts/'+file,import.meta.url),join(scripts,file));
     for(const file of ['package.json','package-lock.json'])await copyFile(new URL('../'+file,import.meta.url),join(directory,file));
     const copy=join(scripts,'ci-security.mjs'),config=join(scripts,'ci-toolchain.json');
     await writeFile(config,JSON.stringify({trivy:approvedTrivy}));assert.equal(invoke(copy).status,0);
@@ -74,10 +74,12 @@ test('toolchain CLI uses only its source file and fails closed on missing, malfo
 });
 
 // Compact fixtures use the actual Trivy 0.76.0 image-report field structure.
-const runtime=()=>({SchemaVersion:2,ArtifactType:'container_image',Trivy:{Version:'0.76.0'},
+const historicalRuntime=()=>({SchemaVersion:2,ArtifactType:'container_image',Trivy:{Version:'0.76.0'},
   Metadata:{ImageID:'sha256:'+'a'.repeat(64),OS:{Family:'alpine',Name:'3.24.2'}},
   Results:[{Target:'runtime.tar (alpine 3.24.2)',Class:'os-pkgs',Type:'alpine',Packages:[
     {Name:'nginx',Version:'1.30.6-r1'},{Name:'libexpat',Version:'2.9.0-r0'},{Name:'zlib',Version:'1.3.2-r1'}]}]});
+function runtime(){const r=historicalRuntime();r.Results[0].Packages=[{"Name":"nginx","Version":"1.30.9-r1"},{"Name":"zlib","Version":"1.4-r0"},{"Name":"musl-utils","Version":"1.2.6-r3"},{"Name":"libcrypto3","Version":"3.5.10-r0"},{"Name":"libssl3","Version":"3.5.10-r0"},{"Name":"openssl","Version":"3.5.10-r0"},{"Name":"busybox","Version":"1.37.0-r35"},{"Name":"busybox-binsh","Version":"1.37.0-r35"},{"Name":"ssl_client","Version":"1.37.0-r35"}];return r;}
+
 function builder() {
   const r=runtime();r.Results[0].Target='builder.tar (alpine 3.24.2)';
   r.Results[0].Packages=[{Name:'alpine-baselayout',Version:'3.7.2-r1'}];
@@ -290,7 +292,7 @@ test('missing OS discovery, packages and expected runtime dependencies are rejec
   for(const Packages of [undefined,null,[],{},[{Name:'nginx'}],[{Name:'',Version:'1'}],[{Name:'nginx',Version:''}]]) {
     const r=runtime();r.Results[0].Packages=Packages;assert.throws(()=>assessTrivy(r,'runtime'));
   }
-  for(const missing of ['nginx','libexpat','zlib']) {
+  for(const missing of ['nginx','busybox','zlib']) {
     const r=runtime();r.Results[0].Packages=r.Results[0].Packages.filter(p=>p.Name!==missing);assert.throws(()=>assessTrivy(r,'runtime'));
   }
   for(const change of [{Type:'debian'},{Class:'lang-pkgs'},{Vulnerabilities:[{VulnerabilityID:'CVE-fixture',Severity:'LOW'}],Packages:undefined}]) {
@@ -408,4 +410,16 @@ test('builder HIGH-only evidence remains visible and advisory; runtime threshold
 test('advisory builder HIGH does not excuse malformed identity or historical metadata',()=>{
   for(const key of ['PkgName','InstalledVersion']){const raw=builder();raw.Results[0].Vulnerabilities=[{VulnerabilityID:'CVE-2099-12345',Severity:'HIGH',PkgName:'fixture',InstalledVersion:'1'}];delete raw.Results[0].Vulnerabilities[0][key];assert.throws(()=>assessTrivy(raw,'builder'));}
   const summary=assessTrivy(reviewedBuilder(),'builder',exceptionPolicy);delete summary.advisoryHighCount;assert.throws(()=>validateBuilderAcceptance(summary,exceptionPolicy));
+});
+
+test('runtime scan coverage requires every applicable reviewed floor, including BusyBox and SSL identities',async()=>{
+  const metadata=JSON.parse(await readFile(new URL('../scripts/dependency-metadata.json',import.meta.url),'utf8'));
+  for(const name of Object.keys({...metadata.baseFloors,...metadata.upgradeFloors})){
+    const raw=runtime();raw.Results[0].Packages=raw.Results[0].Packages.filter(p=>p.Name!==name);
+    assert.throws(()=>assessTrivy(raw,'runtime'),/Missing runtime package coverage/);
+  }
+});
+test('historical compact full-runtime SBOM inventory is preserved independently of current scan coverage',()=>{
+  const raw=historicalRuntime(),sbom={bomFormat:'CycloneDX',components:raw.Results[0].Packages.map(p=>({name:p.Name,version:p.Version})),metadata:{component:{properties:[{name:'aquasecurity:trivy:ImageID',value:raw.Metadata.ImageID}]}}};
+  assert.deepEqual(raw.Results[0].Packages.map(p=>p.Name),['nginx','libexpat','zlib']);assert.equal(validateRuntimeSBOM(sbom,raw).passed,true);
 });

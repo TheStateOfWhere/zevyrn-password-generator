@@ -103,7 +103,8 @@ export function resolveUpstream(current,exec=command,pinnedOnly=false){
     return {indexDigest,platformDigest:matches[0].digest,environment:config[0].Config.Env,alpine,repositories,installed,available};
   }
   const approved=inspect(current.image);assert(approved.indexDigest===current.image.split('@')[1]&&approved.platformDigest===current.platformDigest,'APPROVED_BASE_IDENTITY_MISMATCH');
-  const track=current.image.match(/^nginx:(\d+\.\d+)\.\d+-alpine@/)[1],next=pinnedOnly?approved:inspect('nginx:'+track+'-alpine');
+  const family=current.image.match(/^nginx:(\d+\.\d+)\.\d+-(alpine(?:-slim)?)@/);assert(family,'RUNTIME_VARIANT_REVIEW_REQUIRED');
+  const next=pinnedOnly?approved:inspect('nginx:'+family[1]+'-'+family[2]);
   return validateUpstream({...next,approvedAlpine:approved.alpine},current);
 }
 export function maintenancePlan(record,current,upstream,sourceState,openPRs=[],state=null){
@@ -120,7 +121,7 @@ export function maintenancePlan(record,current,upstream,sourceState,openPRs=[],s
   if(blockers.every(v=>compare(knownFloors(current)[v.package],v.fixed)>=0))return result('issue','SOURCE_ALREADY_FIXED_RELEASE_PENDING');
   if(!upstream)return result('issue','UPSTREAM_RESOLUTION_REQUIRED');validateUpstream(upstream,current);
   const metadata=structuredClone(current),nginx=upstream.environment.find(e=>e.startsWith('NGINX_VERSION=')).split('=')[1];
-  metadata.image='nginx:'+nginx+'-alpine@'+upstream.indexDigest;metadata.platformDigest=upstream.platformDigest;metadata.environment=upstream.environment;
+  const variant=current.image.match(/-(alpine(?:-slim)?)@/)[1];metadata.image='nginx:'+nginx+'-'+variant+'@'+upstream.indexDigest;metadata.platformDigest=upstream.platformDigest;metadata.environment=upstream.environment;
   for(const [name,minimum] of Object.entries(metadata.baseFloors))metadata.baseFloors[name]=compare(upstream.installed[name],minimum)>0?upstream.installed[name]:minimum;
   for(const v of findings){
     if(!Object.hasOwn(metadata.upgradeFloors,v.package)||!version.test(v.fixed))continue;
