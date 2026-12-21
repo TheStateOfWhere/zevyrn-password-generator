@@ -21,7 +21,7 @@ COPY compose.zevyrn.yaml compose.zevyrn.traefik.yaml compose.zevyrn.caddy.yaml z
 COPY examples ./examples
 RUN npm test
 
-FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS runtime-rootfs
+FROM nginx:1.31.0-alpine-slim@sha256:241b0d0fe06250e026e7a35a008d022c9a1d3bec19442d65cc33b84d0b5dd64d AS runtime-rootfs
 # Keep fixes for the actual Alpine 3.24 slim inventory. Retain OpenSSL tooling
 # and BusyBox HTTPS support; do not reintroduce unused full-image modules.
 RUN apk add --no-cache --upgrade \
